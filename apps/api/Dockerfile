@@ -8,7 +8,7 @@ RUN npm ci --workspace apps/api
 FROM dependencies AS build
 COPY apps/api ./apps/api
 WORKDIR /app/apps/api
-RUN /app/node_modules/.bin/tsc -p tsconfig.build.json --incremental false && find dist -name main.js -print && test -f dist/main.js
+RUN /app/node_modules/.bin/tsc -p tsconfig.build.json --incremental false && find dist -name main.js -print && test -f dist/src/main.js
 
 FROM node:22-alpine AS runtime
 ENV NODE_ENV=production
@@ -17,4 +17,4 @@ COPY --from=dependencies /app/node_modules ./node_modules
 COPY --from=build /app/apps/api/dist ./dist
 COPY --from=build /app/apps/api/package.json ./package.json
 EXPOSE 3000
-CMD ["node", "dist/main.js"]
+CMD ["node", "dist/src/main.js"]
