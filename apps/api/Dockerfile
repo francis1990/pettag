@@ -8,6 +8,8 @@ RUN npm ci --workspace apps/api
 FROM dependencies AS build
 COPY apps/api ./apps/api
 WORKDIR /app/apps/api
+# prisma generate no necesita BD ni secretos (DATABASE_URL no se usa al generar)
+RUN /app/node_modules/.bin/prisma generate
 RUN /app/node_modules/.bin/tsc -p tsconfig.build.json --incremental false && find dist -name main.js -print && test -f dist/src/main.js
 
 FROM node:22-alpine AS runtime

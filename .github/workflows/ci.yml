@@ -16,15 +16,13 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: |
-            apps/api/package-lock.json
-            apps/web/package-lock.json
+          cache-dependency-path: package-lock.json
 
-      - name: Install API dependencies
-        run: npm --prefix apps/api ci
+      - name: Install dependencies
+        run: npm ci
 
-      - name: Install Web dependencies
-        run: npm --prefix apps/web ci
+      - name: Generate Prisma client
+        run: npm --prefix apps/api run prisma:generate
 
       - name: Build API
         run: npm --prefix apps/api run build
@@ -32,5 +30,15 @@ jobs:
       - name: Build Web
         run: npm --prefix apps/web run build
 
+      - name: Lint API
+        run: npm --prefix apps/api run lint
+
       - name: Test API
-        run: npm --prefix apps/api run test -- --runInBand
+        run: npm --prefix apps/api run test
+
+      - name: E2E API
+        run: npm --prefix apps/api run test:e2e
+        env:
+          # Valor ficticio: el e2e no abre conexion a BD
+          DATABASE_URL: postgresql://ci:ci@127.0.0.1:1/ci
+          JWT_SECRET: ci-only-not-a-real-secret
