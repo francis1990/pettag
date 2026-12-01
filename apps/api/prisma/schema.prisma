@@ -1,0 +1,132 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+// Get a free hosted Postgres database in seconds: `npx create-db`
+
+generator client {
+  provider = "prisma-client"
+  output   = "../generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum UserStatus {
+  ACTIVE
+  DISABLED
+  PENDING_VERIFICATION
+  DELETED
+}
+
+enum PetSex {
+  UNKNOWN
+  MALE
+  FEMALE
+}
+
+enum LostStatus {
+  SAFE
+  LOST
+  FOUND
+}
+
+model User {
+  id                 String        @id @default(uuid())
+  email              String        @unique
+  passwordHash       String
+  emailVerifiedAt    DateTime?
+  status             UserStatus    @default(PENDING_VERIFICATION)
+  createdAt          DateTime      @default(now())
+  updatedAt          DateTime      @updatedAt
+  deletedAt          DateTime?
+  sessions           UserSession[]
+  pets               Pet[]
+
+  @@index([status])
+  @@map("users")
+}
+
+model UserSession {
+  id             String   @id @default(uuid())
+  userId         String
+  refreshTokenHash String
+  expiresAt      DateTime
+  revokedAt      DateTime?
+  userAgent      String?
+  ipHash         String?
+  createdAt      DateTime @default(now())
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("user_sessions")
+}
+
+model Pet {
+  id                    String            @id @default(uuid())
+  ownerId               String
+  name                  String
+  species               String
+  breed                 String?
+  sex                   PetSex            @default(UNKNOWN)
+  birthDate             DateTime?
+  approximateAge        String?
+  weightKg              Decimal?          @db.Decimal(6, 2)
+  color                 String?
+  physicalCharacteristics String?
+  description           String?
+  createdAt             DateTime          @default(now())
+  updatedAt             DateTime          @updatedAt
+  deletedAt             DateTime?
+  owner                 User              @relation(fields: [ownerId], references: [id], onDelete: Restrict)
+  publicProfile         PetPublicProfile?
+  privateProfile        PetPrivateProfile?
+  lostStatus            LostStatusRecord?
+
+  @@index([ownerId])
+  @@index([deletedAt])
+  @@map("pets")
+}
+
+model PetPublicProfile {
+  petId             String   @id
+  publicName        String
+  publicSpecies     String
+  publicBreed       String?
+  publicDescription String?
+  publicCharacteristics String?
+  publicContactMode String?
+  searchMessage     String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+  pet               Pet      @relation(fields: [petId], references: [id], onDelete: Cascade)
+
+  @@map("pet_public_profiles")
+}
+
+model PetPrivateProfile {
+  petId             String   @id
+  veterinaryInfo    String?
+  allergies         String?
+  medications       String?
+  privateContactData Json?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+  pet               Pet      @relation(fields: [petId], references: [id], onDelete: Cascade)
+
+  @@map("pet_private_profiles")
+}
+
+model LostStatusRecord {
+  petId         String     @id
+  status        LostStatus @default(SAFE)
+  searchMessage String?
+  activatedAt   DateTime?
+  deactivatedAt DateTime?
+  createdAt     DateTime   @default(now())
+  updatedAt     DateTime   @updatedAt
+  pet           Pet        @relation(fields: [petId], references: [id], onDelete: Cascade)
+
+  @@map("pet_lost_status")
+}

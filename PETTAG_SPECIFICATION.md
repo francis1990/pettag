@@ -1,0 +1,928 @@
+# PETTAG — Especificación funcional y técnica revisada
+
+**Versión:** 2.0 — Propuesta técnica para revisión
+**Estado:** Pendiente de aprobación técnica
+**Alcance:** Primera versión exclusivamente para mascotas
+
+> Este documento corrige las ambigüedades identificadas en la auditoría técnica. Las decisiones marcadas como **propuesta** requieren aprobación expresa; las **confirmadas** pertenecen al alcance original y no deben interpretarse como decisiones futuras.
+
+## 1. Visión y objetivos
+
+PetTag permite identificar mascotas mediante códigos QR y etiquetas NFC. Cualquier persona puede consultar, mediante una URL pública permanente, la información autorizada por el propietario y utilizar los canales de contacto habilitados.
+
+### Objetivos de V1
+
+- Gestionar propietarios y cuentas autenticadas.
+- Gestionar múltiples mascotas por propietario.
+- Mantener perfiles privados separados de perfiles públicos.
+- Crear uno o varios identificadores físicos por mascota.
+- Resolver URLs públicas permanentes independientemente de cambios en la mascota.
+- Compatibilidad operativa con QR y NFC.
+- Activar y desactivar el modo mascota perdida.
+- Notificar al propietario sin revelar datos públicos innecesarios.
+- Registrar escaneos con datos técnicos mínimos.
+- Mantener una arquitectura preparada para crecer sin microservicios prematuros.
+
+### Fuera de V1
+
+- Identificación de personas u objetos.
+- Red social de mascotas.
+- Marketplace o pagos.
+- Aplicaciones nativas.
+- Cualquier funcionalidad no aprobada expresamente.
+- Transferencia de propiedad de mascotas.
+- Geolocalización automática o seguimiento continuo.
+- MFA, aunque debe quedar preparado para una evolución futura.
+
+## 2. Usuarios y permisos
+
+### Propietario confirmado
+
+- Crear cuenta y gestionar su perfil.
+- Crear, editar y eliminar mascotas bajo su propiedad.
+- Gestionar fotografías.
+- Gestionar configuraciones públicas y privadas.
+- Crear, desactivar, sustituir y consultar identificadores propios.
+- Activar o desactivar el modo perdido.
+- Consultar historial de escaneos.
+- Gestionar preferencias y entregas de notificaciones.
+
+### Visitante confirmado
+
+- Escanear QR o abrir una URL NFC sin autenticarse.
+- Consultar únicamente el DTO público autorizado.
+- Consultar el estado perdido y el mensaje autorizado.
+- Enviar una solicitud de contacto mediante el canal habilitado.
+
+Un visitante no puede consultar identificadores internos, propietarios, direcciones privadas, datos veterinarios privados ni sesiones.
+
+### Administrador
+
+No se implementará un panel administrativo complejo en V1. Si se necesita soporte, se utilizarán permisos técnicos mínimos separados de los permisos públicos y privados. El acceso de soporte debe auditarse y no debe convertirse en acceso global a datos personales.
+
+## 3. Modelo funcional
+
+### Mascota
+
+Una mascota posee:
+
+- Datos básicos: nombre, especie, raza, sexo y edad o fecha de nacimiento.
+- Datos físicos opcionales: peso, color y características.
+- Descripción autorizable públicamente.
+- Datos privados veterinarios opcionales: veterinario, alergias y medicación.
+- Fotografías, una principal y varias adicionales.
+- Datos públicos autorizados.
+- Estado perdido y mensaje de búsqueda.
+- Uno o varios identificadores físicos.
+
+### Campos públicos seguros por defecto
+
+Los siguientes datos serán privados por defecto:
+
+- Número de teléfono.
+- Dirección.
+- Correo electrónico.
+- Información veterinaria.
+- Medicación.
+- Alergias.
+- Identificadores internos.
+- Datos técnicos del propietario.
+- Información de notificación.
+
+La única exposición pública inicial debe componerse explícitamente desde:
+
+- Nombre de la mascota.
+- Fotografía principal aprobada.
+- Especie.
+- Raza opcional.
+- Color y características autorizadas.
+- Mensaje público personalizado.
+- Estado perdido.
+- Mecanismo de contacto autorizado.
+
+Cualquier campo nuevo se deberá añadir primero a una matriz de privacidad y luego a un DTO público concreto.
+
+### Política pública propuesta
+
+- Todo dato privado por defecto.
+- El propietario debe aprobar explícitamente cada dato público sensible.
+- Las fotografías públicas se separan de las privadas.
+- La API pública nunca serializa entidades Prisma completas.
+- Los cambios de privacidad se aplican inmediatamente.
+- El perfil público devuelve siempre una respuesta diseñada, no campos opcionales implícitamente heredados.
+
+## 4. Identificadores QR y NFC
+
+### Identificador físico
+
+Cada mascota puede tener uno o varios identificadores físicos.
+
+Un identificador contiene:
+
+- Identificador interno UUID.
+- Clave pública aleatoria independiente de datos modificables.
+- Asociación a una mascota.
+- Tipo: QR, NFC o ambos.
+- Estado: activo, desactivado, sustituido o revocado.
+- Fecha de activación y última modificación.
+
+### Formato público
+
+```text
+https://<dominio>/p/<publicIdentifier>
+```
+
+La clave pública tendrá al menos 128 bits de entropía, no será secuencial y no será predecible.
+
+- El UUID interno nunca aparecerá en la URL.
+- El identificador público no será una credencial de autenticación.
+- QR y NFC apuntarán a la misma URL permanente.
+- Los datos modificables de la mascota no modifican la URL.
+- La información publicada se puede actualizar sin reimprimir ni reprogramar.
+
+### NFC
+
+La etiqueta NFC inicial almacenará un registro NDEF URI con la misma URL pública utilizada por el QR.
+
+El backend no podrá asumir que el canal NFC es técnicamente detectable en todos los dispositivos. Una solicitud proveniente de NFC será identificada mediante el flujo definido por la aplicación solamente si el canal puede verificarse de forma fiable; en caso contrario se registrará como `UNKNOWN`.
+
+### Máquinas de estado
+
+```mermaid
+stateDiagram-v2
+    [*] --> ACTIVE
+    ACTIVE --> DISABLED: propietario desactiva
+    DISABLED --> ACTIVE: reactivación aprobada
+    ACTIVE --> REPLACED: se sustituye
+    DISABLED --> REPLACED: sustitución desde desactivado
+    REPLACED --> [*]
+    ACTIVE --> REVOKED: revocación administrativa
+    DISABLED --> REVOKED: revocación administrativa
+```
+
+### Reglas del ciclo de vida
+
+- Solo el propietario puede desactivar o solicitar sustitución.
+- Una sustitución crea una referencia al identificador reemplazado.
+- El identificador reemplazado conserva su historial privado.
+- La URL sustituida debe mostrar una respuesta neutral o redirigir a una página sin datos privados.
+- No se mostrará al visitante si un identificador existe, fue desactivado o fue sustituido.
+- La reactivación estará permitida únicamente para etiquetas no sustituidas ni revocadas.
+- Toda transición debe registrar usuario, fecha y motivo razonado.
+
+## 5. Modelo de datos
+
+### Entidades
+
+| Entidad | Responsabilidad |
+|---|---|
+| User | Cuenta y datos privados básicos del propietario |
+| UserSession | Sesiones activas y tokens revocables |
+| Pet | Identidad funcional y datos privados internos |
+| PetPublicProfile | Proyección pública configurada |
+| PetPrivateProfile | Datos privados veterinarios y autorizaciones |
+| PetPhoto | Fotografías y estado de publicación |
+| LostStatus | Estado perdido y mensaje de búsqueda |
+| Identification | QR/NFC físico asociado a una mascota |
+| ScanEvent | Consulta técnica mínima de un identificador |
+| NotificationPreference | Configuración de avisos por mascota |
+| NotificationDelivery | Cola y estado de entrega de una notificación |
+| ContactRequest | Solicitud de contacto creada por un visitante |
+| AuditEvent | Operación relevante y trazabilidad |
+
+### Relaciones
+
+```mermaid
+erDiagram
+    USER ||--o{ PET : owns
+    USER ||--o{ USER_SESSION : has
+    USER ||--o{ AUDIT_EVENT : performs
+    PET ||--|| PET_PUBLIC_PROFILE : exposes
+    PET ||--|| PET_PRIVATE_PROFILE : contains
+    PET ||--o{ PET_PHOTO : has
+    PET ||--|| LOST_STATUS : may_have
+    PET ||--o{ IDENTIFICATION : has
+    IDENTIFICATION ||--o{ SCAN_EVENT : generates
+    PET ||--|| NOTIFICATION_PREFERENCE : configures
+    IDENTIFICATION ||--o{ NOTIFICATION_DELIVERY : triggers
+    IDENTIFICATION ||--o{ CONTACT_REQUEST : receives
+    USER ||--o{ NOTIFICATION_DELIVERY : receives
+```
+
+### Campos mínimos por entidad
+
+#### User
+
+- id UUID
+- email normalizado
+- passwordHash
+- emailVerifiedAt
+- status
+- createdAt
+- updatedAt
+- deletedAt opcional
+
+#### Pet
+
+- id UUID
+- ownerId
+- name
+- species
+- breed
+- sex
+- birthDate
+- approximateAge
+- weightKg
+- color
+- physicalCharacteristics
+- description
+- createdAt
+- updatedAt
+- deletedAt opcional
+
+#### PetPublicProfile
+
+- petId
+- approvedPhotoId
+- publicName
+- publicSpecies
+- publicBreed
+- publicDescription
+- publicCharacteristics
+- publicContactMode
+- searchMessage
+- updatedAt
+
+#### PetPrivateProfile
+
+- petId
+- veterinaryInfo
+- allergies
+- medications
+- privateContactData
+- updatedAt
+
+Los datos médicos pueden cifrar columnas específicas si el proveedor de despliegue confirma obligaciones superiores.
+
+#### Identification
+
+- id UUID
+- publicIdentifier
+- petId
+- type
+- status
+- replacedById opcional
+- createdAt
+- activatedAt
+- disabledAt opcional
+- revokedAt opcional
+- replacementReason opcional
+
+#### ScanEvent
+
+- id UUID
+- identificationId
+- petId
+- accessType: QR, NFC, UNKNOWN
+- occurredAt
+- ipHash opcional y rotativo
+- userAgentCategory
+- countryCode derivado opcional
+- responseResult
+
+No se almacenará ubicación ni IP completa en V1. El hash IP, si se activa, tendrá una clave rotativa y una ventana de retención corta.
+
+#### NotificationPreference
+
+- petId
+- notifyOnScan
+- notifyCooldownMinutes
+- emailEnabled
+- updatedAt
+
+#### NotificationDelivery
+
+- id
+- notificationType
+- identificationId
+- ownerId
+- status
+- attemptCount
+- nextAttemptAt
+- deliveredAt
+- failedAt
+- errorCode anonimizable
+
+#### ContactRequest
+
+- id
+- identificationId
+- channel
+- status
+- message
+- visitorContact opcional
+- ipHash opcional
+- createdAt
+- resolvedAt
+
+#### AuditEvent
+
+- id
+- actorId opcional
+- action
+- entityType
+- entityId
+- result
+- requestId
+- createdAt
+- metadata permitida y saneada
+
+### Índices mínimos
+
+- User.email único.
+- Pet.ownerId.
+- Identification.publicIdentifier único.
+- Identification.petId.
+- ScanEvent.identificationId y occurredAt.
+- NotificationDelivery.status y nextAttemptAt.
+- ContactRequest.identificationId y createdAt.
+- AuditEvent.entityType, entityId y createdAt.
+
+## 6. Arquitectura técnica
+
+### Arquitectura general
+
+Monorepo con un monolito modular NestJS y una SPA Vue 3.
+
+```mermaid
+flowchart LR
+    Visitor[Visitante] --> CDN[CDN / Reverse Proxy]
+    Owner[Propietario] --> CDN
+    CDN --> Web[Vue 3 SPA]
+    CDN --> API[NestJS REST API]
+
+    API --> Users[Users module]
+    API --> Pets[Pets module]
+    API --> PublicProfile[Public Profile module]
+    API --> Identification[Identification module]
+    API --> QR[QR module]
+    API --> Lost[Lost Pet module]
+    API --> Scan[Scan History module]
+    API --> Notifications[Notifications module]
+    API --> Contact[Contact module]
+
+    Users --> PostgreSQL[(PostgreSQL)]
+    Pets --> PostgreSQL
+    PublicProfile --> PostgreSQL
+    Identification --> PostgreSQL
+    Lost --> PostgreSQL
+    Scan --> PostgreSQL
+    Notifications --> PostgreSQL
+    Contact --> PostgreSQL
+
+    API --> Storage[(S3 compatible)]
+    Notifications -.-> Email[Email provider]
+```
+
+### Hexagonalidad por módulo
+
+```text
+module/
+├── domain/
+│   ├── entities/
+│   ├── value-objects/
+│   ├── repositories/
+│   └── rules/
+├── application/
+│   ├── use-cases/
+│   ├── ports/
+│   └── dtos/
+├── infrastructure/
+│   ├── persistence/
+│   ├── storage/
+│   └── external-services/
+└── presentation/
+    ├── controllers/
+    └── dto/
+```
+
+El dominio no importará NestJS, Prisma, Express, Redis ni SDK externos.
+
+El módulo deberá comenzar simple y evitar repositorios genéricos o ports abstractos que no tengan una implementación sustituta real.
+
+### Backend
+
+- Node.js LTS.
+- NestJS.
+- TypeScript estricto.
+- Prisma.
+- PostgreSQL.
+- Swagger/OpenAPI.
+- Docker.
+- S3 compatible.
+- GitHub Actions.
+
+### Frontend
+
+- Vue 3.
+- TypeScript.
+- Vite.
+- Tailwind CSS.
+- Pinia si el estado compartido lo necesita.
+- Vue Router.
+
+No se utilizará Pinia solo por convención; el estado debe justificarse.
+
+## 7. Contratos REST
+
+Convenciones:
+
+- Base: `/api/v1`.
+- JSON por defecto.
+- UUID internos prohibidos en perfiles públicos.
+- DTO independientes para privado y público.
+- ISO 8601 UTC.
+- Paginación cursor inicial para escaneos; página para colecciones privadas pequeñas si es suficiente.
+- OpenAPI generado en el build.
+
+Formato estándar de error:
+
+```json
+{
+  "code": "PET_NOT_FOUND",
+  "message": "La mascota no existe.",
+  "requestId": "uuid",
+  "details": {}
+}
+```
+
+Los detalles no incluirán tokens, datos privados ni información que permita enumerar recursos.
+
+### Autenticación
+
+#### Propuesta de V1
+
+- Access token con JWT firmado y vida corta.
+- Refresh token opaco almacenado en cookie `HttpOnly`, `Secure`, `SameSite=Lax` o `Strict` según análisis de CORS.
+- Access token almacenado en memoria de la SPA.
+- Revocación por sesión.
+- Logout revoca la sesión actual.
+- Contraseñas con Argon2id o alternativa aprobada.
+- Verificación de correo propuesta obligatoria para cambios sensibles.
+
+### Endpoints
+
+#### Usuarios y autenticación
+
+| Método | Endpoint | Acceso | Observaciones |
+|---|---|---|---|
+| POST | `/auth/register` | Público | Rate limit estricto |
+| POST | `/auth/login` | Público | Rate limit por IP y cuenta |
+| POST | `/auth/refresh` | Sesión | Solo cookie segura |
+| POST | `/auth/logout` | Sesión | Revoca refresh |
+| POST | `/auth/password/reset/request` | Público | Respuesta uniforme |
+| POST | `/auth/password/reset` | Público | Token de una sola vez |
+| POST | `/auth/verify-email/request` | Sesión | Cooldown |
+| POST | `/auth/verify-email` | Público | Token de una sola vez |
+| GET | `/users/me` | Propietario | |
+| PATCH | `/users/me` | Propietario | |
+| DELETE | `/users/me` | Propietario | Confirmación y eliminación |
+
+#### Mascotas
+
+| Método | Endpoint | Acceso |
+|---|---|---|
+| GET | `/pets` | Propietario |
+| POST | `/pets` | Propietario |
+| GET | `/pets/{petId}` | Propietario |
+| PATCH | `/pets/{petId}` | Propietario |
+| DELETE | `/pets/{petId}` | Propietario |
+| GET | `/pets/{petId}/public-profile` | Propietario |
+| PUT | `/pets/{petId}/public-profile` | Propietario |
+| GET | `/pets/{petId}/private-profile` | Propietario |
+| PATCH | `/pets/{petId}/private-profile` | Propietario |
+| GET | `/pets/{petId}/lost-status` | Propietario |
+| PUT | `/pets/{petId}/lost-status` | Propietario |
+
+Todas las operaciones privadas verifican propiedad antes de consultar o modificar la entidad.
+
+#### Fotografías
+
+| Método | Endpoint | Acceso |
+|---|---|---|
+| POST | `/pets/{petId}/photos/upload-session` | Propietario |
+| POST | `/pets/{petId}/photos` | Propietario |
+| GET | `/pets/{petId}/photos` | Propietario |
+| PATCH | `/pets/{petId}/photos/{photoId}/primary` | Propietario |
+| DELETE | `/pets/{petId}/photos/{photoId}` | Propietario |
+
+Las cargas usan URLs firmadas y limitan tamaño, tipo y cantidad. El EXIF sensible debe eliminarse. El procesamiento puede realizarse de forma asíncrona.
+
+#### Identificadores
+
+| Método | Endpoint | Acceso |
+|---|---|---|
+| GET | `/pets/{petId}/identifications` | Propietario |
+| POST | `/pets/{petId}/identifications` | Propietario |
+| GET | `/identifications/{identificationId}` | Propietario |
+| POST | `/identifications/{identificationId}/disable` | Propietario |
+| POST | `/identifications/{identificationId}/reactivate` | Propietario |
+| POST | `/identifications/{identificationId}/replace` | Propietario |
+| GET | `/identifications/{identificationId}/qr` | Propietario |
+
+Las operaciones de sustitución deben aceptar `Idempotency-Key` y verificar que la identificación pertenezca a la mascota.
+
+#### Perfil público
+
+| Método | Endpoint | Acceso |
+|---|---|---|
+| GET | `/public/p/{publicIdentifier}` | Público |
+| POST | `/public/p/{publicIdentifier}/contact` | Público |
+| POST | `/public/p/{publicIdentifier}/resolve` | Público |
+
+`resolve` registra el escaneo y devuelve el perfil público autorizado en una sola operación controlada.
+
+La respuesta pública no incluirá nunca:
+
+- ownerId.
+- petId interno.
+- identificationId.
+- correo o teléfono privados.
+- datos veterinarios.
+- historial.
+- preferencias.
+
+#### Historial y notificaciones
+
+| Método | Endpoint | Acceso |
+|---|---|---|
+| GET | `/pets/{petId}/scans` | Propietario |
+| GET | `/identifications/{identificationId}/scans` | Propietario |
+| GET | `/pets/{petId}/notification-preferences` | Propietario |
+| PUT | `/pets/{petId}/notification-preferences` | Propietario |
+| GET | `/pets/{petId}/notification-deliveries` | Propietario |
+
+## 8. Flujo de contacto público
+
+La implementación inicial utilizará un formulario interno que no exponga directamente el correo o teléfono del propietario.
+
+### Requisitos
+
+- Solo disponible si el propietario lo habilita.
+- Genera una notificación al propietario.
+- Permite al propietario responder mediante un canal protegido.
+- Aplica rate limiting por identificador, IP anonimizada y usuario técnico.
+- Valida el tamaño y contenido del mensaje.
+- Requiere challenge humano si el proveedor considera abuso elevado.
+- Guarda el mensaje por una retención definida, propuesta de 90 días.
+- Permite eliminar la solicitud por propietario.
+
+El canal real se implementará detrás de una interfaz de aplicación para permitir cambios futuros de proveedor.
+
+## 9. Historial de escaneos y retención
+
+### Datos registrados
+
+- Identificador público resuelto.
+- Mascota asociada.
+- Fecha y hora UTC.
+- Canal QR, NFC o desconocido.
+- Resultado de resolución.
+- Categoría mínima de dispositivo.
+- Código de país derivado opcional.
+
+### Datos prohibidos
+
+- Dirección física.
+- Coordenadas geográficas.
+- IP completa.
+- Fingerprint persistente.
+- Audio, video o archivos de visitante.
+
+### Propuesta de retención
+
+- Escaneos: 12 meses si no existe requisito legal contrario.
+- Solicitudes de contacto: 90 días.
+- Notificaciones entregadas o fallidas: 12 meses.
+- Auditoría: 24 meses para operaciones críticas.
+- Datos eliminados: borrado lógico con posterior borrado físico según la política aprobada.
+
+Estas condiciones deben confirmar residencias de datos y obligaciones locales antes del lanzamiento.
+
+## 10. Seguridad
+
+### Controles obligatorios
+
+- Contraseñas hash con Argon2id o algoritmo aprobado equivalente.
+- JWT firmado con secretos rotables.
+- Refresh tokens revocables y aleatorios.
+- Validación de DTO con allowlist.
+- Prisma sin concatenación SQL.
+- CORS restringido por entorno.
+- Helmet y cabeceras de seguridad.
+- TLS obligatorio.
+- Rate limiting global y por operación.
+- Protección estricta de registro, login y recuperación.
+- Carga de archivos autenticada y firmada.
+- Validación real de MIME y dimensiones.
+- Eliminación de EXIF sensible.
+- Auditoría de operaciones relevantes.
+- Request ID y logs estructurados sin secretos.
+- Cifrado TLS entre servicios internos.
+- Secretos fuera del repositorio.
+
+### Autorización
+
+Cada operación privada seguirá:
+
+```text
+usuario autenticado
+→ sesión activa
+→ usuario activo
+→ propietario de la entidad
+→ permiso operativo
+```
+
+Las operaciones públicas estarán aisladas en controladores específicos y utilizarán proyecciones públicas.
+
+### Accesos públicos
+
+- Backoff y deduplicación de escaneos.
+- Cooldown configurable por notificación.
+- Detección de consultas automáticas sin usar fingerprint persistente.
+- Respuestas uniformes ante identificadores inválidos o inactivos.
+- Caché segura para perfiles públicos anónimos.
+- No caché de datos privados.
+
+## 11. Fotografías
+
+### Propuesta inicial
+
+- Máximo 10 fotografías por mascota.
+- 10 MB por archivo.
+- Tipos JPEG, PNG y WebP.
+- Escaneo antivirus si el proveedor lo permite.
+- Eliminación de metadatos EXIF.
+- Una fotografía principal obligatoria para perfil completo.
+- Imagen original privada hasta la aprobación pública.
+- Derivadas públicas generadas por el backend.
+
+Si se aprueban límites diferentes, deben reflejarse en DTO y almacenamiento.
+
+## 12. Escalabilidad
+
+### Diseño inicial
+
+- Un despliegue NestJS, no microservicios.
+- PostgreSQL gestionado o controlado con backups.
+- CDN o almacenamiento público solo para variantes aprobadas.
+- Redis opcional solo cuando haya métricas que lo justifiquen.
+- Cola de correo opcional para reintentos cuando se amplíe el volumen.
+- Procesamiento de imágenes fuera del flujo HTTP si supera carga definida.
+
+### Índices y consultas
+
+- Resolución pública por clave única.
+- Consulta privada de mascotas por ownerId.
+- Historial paginado por identificación y fecha descendente.
+- Política de archivado para escaneos antiguos.
+- Caché corto para perfiles públicos activos.
+
+### Riesgos de escala
+
+| Riesgo | Mitigación |
+|---|---|
+| Spam de escaneos | Rate limit, deduplicación y cooldown |
+| Carga masiva pública | CDN, caché y límites |
+| Crecimiento del historial | Particionado o archivado futuro |
+| Correos excesivos | Cola, reintento limitado y agrupación |
+| Fotos voluminosas | Límites, derivadas y almacenamiento S3 |
+| Enumeración | Claves aleatorias y respuestas uniformes |
+| Base PostgreSQL única | Observabilidad y escalado vertical antes de particionar |
+
+## 13. Arquitectura de pruebas
+
+Cobertura objetivo: 80 % global; controles críticos con cobertura de ramas superior.
+
+### Unitarias
+
+- Generación de claves públicas.
+- Transiciones de estado de identificadores.
+- Resolución pública.
+- Proyección pública.
+- Autorización por propietario.
+- Cooldown de notificaciones.
+- Privacidad de campos.
+
+### Integración
+
+- Prisma y PostgreSQL.
+- Migraciones.
+- Repositorio de identificadores.
+- Adaptador de correo.
+- Cargas S3 mediante emulador o adaptador falso.
+- Colas si se habilitan.
+
+### API
+
+Supertest para:
+
+- Registro y autenticación.
+- Sesiones y revocación.
+- Recuperación de contraseña.
+- CRUD de mascotas.
+- Verificación de propiedad.
+- Privacidad pública.
+- Identificadores activos e inactivos.
+- Sustituciones idempotentes.
+- Escaneos repetidos.
+- Contacto abusivo.
+- Eliminación de datos.
+
+### E2E
+
+Playwright para:
+
+- Registro y login.
+- Gestión de mascota y perfil público.
+- Carga y selección de fotografía.
+- Crear QR y verificar resolución.
+- Activar/desactivar perdida.
+- Escaneo público sin autenticación.
+- Prueba de que datos privados no aparecen.
+- Sustitución y desactivación.
+
+## 14. Observabilidad
+
+V1 debe incluir:
+
+- Logs estructurados.
+- Request ID.
+- Health liveness y readiness.
+- Métricas de latencia y errores.
+- Métricas de resolución pública.
+- Métricas de entregas y fallos de correo.
+- Alertas de base de datos y almacenamiento.
+- Backups cifrados y prueba periódica de restauración.
+- Migraciones desplegadas antes o durante el arranque controlado.
+
+Los logs no deben contener contraseñas, tokens, datos privados ni mensajes completos de visitantes.
+
+## 15. Transferencia de propiedad
+
+La transferencia de propiedad queda fuera de V1.
+
+No se implementará un endpoint ni un proceso de soporte informal que reasigne `Pet.ownerId` directamente.
+
+Si se aprueba posteriormente:
+
+- Se usará una solicitud temporal.
+- El propietario anterior deberá autorizarla.
+- El nuevo propietario deberá aceptar.
+- Se registrará auditoría completa.
+- Se definirán reglas para datos veterinarios y privados.
+- El propietario anterior perderá acceso una vez completada la transición.
+
+## 16. Eliminación de datos
+
+- Eliminar una mascota elimina o desasocia sus datos privados según la política aprobada.
+- Las referencias históricas se conservarán anonimizadas cuando exista obligación de auditoría.
+- Eliminar una cuenta elimina o anonimizará recursos aplicables.
+- Las solicitudes de contacto se retienen por el plazo aprobado.
+- Eliminar una fotografía elimina original y derivados.
+- Toda eliminación debe validar que no existan identificadores activos asociados.
+
+## 17. Casos límite obligatorios
+
+- PublicIdentifier inválido.
+- Identificador desactivado.
+- Identificador sustituido.
+- Identificador revocado.
+- Mascota eliminada.
+- Mascota sin fotografía pública.
+- Mascota perdida sin mensaje personalizado.
+- Fotografía corrupta o pendiente.
+- Acceso cruzado de propietarios.
+- Escaneo repetido.
+- Acceso desde bot o crawler.
+- Contacto deshabilitado.
+- Contacto spam.
+- Cuenta eliminada.
+- Usuario sin correo verificado.
+- Sesión revocada.
+- QR generado antes de que exista una URL definitiva.
+- Sustitución concurrente.
+- Reactivación de identificador sustituido.
+- Falta de proveedor de correo.
+- Falta temporal de almacenamiento.
+
+## 18. Decisiones pendientes propuestas
+
+Estas decisiones no están aprobadas hasta confirmarse explícitamente:
+
+| Tema | Recomendación inicial |
+|---|---|
+| Autenticación | JWT corto, refresh opaco en cookie segura |
+| Verificación de correo | Obligatoria para cambios sensibles |
+| Cookies | HttpOnly, Secure, SameSite |
+| Datos públicos | Nombre, especie, fotografía principal aprobada y contacto autorizado |
+| Datos privados | Veterinario, medicación, alergias y datos personales |
+| Canal de contacto | Formulario interno protegido |
+| Transferencia | Fuera de V1 |
+| Sustitución | Máquinas de estados explícitas |
+| Correo | Adaptador abstracto; proveedor pendiente |
+| Almacenamiento | S3 compatible |
+| Historial | 12 meses |
+| Contactos | 90 días |
+| Auditoría | 24 meses |
+| Geolocalización | Fuera de V1 |
+| Dominio | Pendiente |
+| Residencia de datos | Pendiente según mercado objetivo |
+| Despliegue | Contenedores detrás de reverse proxy |
+| Pagos | Fuera de V1 |
+
+## 19. Criterios de aceptación de la arquitectura
+
+La Fase 0 estará completa cuando:
+
+1. Se apruebe la matriz de privacidad pública.
+2. Se apruebe el canal seguro de contacto.
+3. Se apruebe la autenticación propuesta.
+4. Se apruebe el ciclo de vida QR/NFC.
+5. Se aprueben límites y retención de datos.
+6. Se apruebe la relación Pet-User-Identification.
+7. Se aprueben contratos REST y formato de errores.
+8. Se apruebe el plan de pruebas críticas.
+9. Se confirme el dominio y residencia inicial.
+10. Se confirme el proveedor de correo y almacenamiento.
+
+## 20. Plan de fases
+
+### Fase 1 — Fundaciones
+
+- Monorepo.
+- Docker.
+- PostgreSQL.
+- Prisma.
+- NestJS.
+- Vue.
+- CI básico.
+- OpenAPI inicial.
+
+Criterio: entorno reproducible y migraciones válidas.
+
+### Fase 2 — Identidad y mascotas
+
+- Registro.
+- Login.
+- Sesiones.
+- Perfil privado.
+- CRUD de mascotas.
+- Separación pública y privada.
+
+Criterio: no existen accesos cruzados entre propietarios.
+
+### Fase 3 — Identificadores
+
+- PublicIdentifier.
+- Estados.
+- QR.
+- NFC NDEF.
+- Sustitución.
+- URL permanente.
+
+Criterio: QR/NFC resuelven el mismo perfil y mantienen estado correcto.
+
+### Fase 4 — Perfil público
+
+- Página móvil.
+- Proyección pública.
+- Contacto protegido.
+- Diseño responsive.
+
+Criterio: los datos privados no pueden aparecer en ninguna prueba pública.
+
+### Fase 5 — Mascota perdida
+
+- Estado perdido.
+- Mensaje personalizado.
+- Preferencias.
+- Cooldown.
+- Entregas de correo.
+
+Criterio: una consulta genera como máximo el aviso configurado.
+
+### Fase 6 — Historial y calidad
+
+- Escaneos mínimos.
+- Panel privado.
+- Auditoría.
+- Pruebas de seguridad.
+- E2E.
+- Observabilidad.
+
+Criterio: controles críticos aprobados y cobertura global de al menos 80 %.
+
+---
+
+**Fin de la especificación revisada de PetTag.**

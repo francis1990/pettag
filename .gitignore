@@ -1,0 +1,33 @@
+# Dependencias
+node_modules/
+
+# Build / artefactos
+dist/
+coverage/
+*.tsbuildinfo
+generated/prisma/
+apps/api/generated/prisma/
+
+# Variables de entorno y secretos
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+id_rsa*
+id_ed25519*
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+
+# Volcados de BD
+*.dump
+*.bak
+
+# Sistema / editor
+.DS_Store

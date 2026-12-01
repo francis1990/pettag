@@ -1,0 +1,28 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "PetTag: API development",
+      "type": "npm",
+      "script": "start:dev",
+      "path": "apps/api",
+      "problemMatcher": "$tsc-watch",
+      "isBackground": true
+    },
+    {
+      "label": "PetTag: Web development",
+      "type": "npm",
+      "script": "dev",
+      "path": "apps/web",
+      "problemMatcher": [],
+      "isBackground": true
+    },
+    {
+      "label": "PetTag: Docker stack",
+      "type": "shell",
+      "command": "docker compose up --build",
+      "problemMatcher": [],
+      "isBackground": true
+    }
+  ]
+}

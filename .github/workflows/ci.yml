@@ -1,0 +1,36 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            apps/api/package-lock.json
+            apps/web/package-lock.json
+
+      - name: Install API dependencies
+        run: npm --prefix apps/api ci
+
+      - name: Install Web dependencies
+        run: npm --prefix apps/web ci
+
+      - name: Build API
+        run: npm --prefix apps/api run build
+
+      - name: Build Web
+        run: npm --prefix apps/web run build
+
+      - name: Test API
+        run: npm --prefix apps/api run test -- --runInBand
