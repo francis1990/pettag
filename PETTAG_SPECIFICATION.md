@@ -1,6 +1,6 @@
 # PETTAG — Especificación funcional y técnica revisada
 
-**Versión:** 2.0 — Propuesta técnica para revisión
+**Versión:** 2.0 — Especificación de referencia
 **Estado:** Aprobada por el dueño el 2026-12-01 como especificación de referencia. La aprobación **no incluye** las decisiones pendientes de la sección 18 (dominio, correo, almacenamiento, residencia de datos, plazos de retención y demás temas de esa tabla) ni las propuestas marcadas como tales en el texto; siguen pendientes.
 **Alcance:** Primera versión exclusivamente para mascotas
 **Reglas de trabajo del agente:** [docs/REGLAS_DE_TRABAJO.md](docs/REGLAS_DE_TRABAJO.md)
