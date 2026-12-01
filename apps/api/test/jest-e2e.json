@@ -15,7 +15,6 @@
           "module": "commonjs",
           "moduleResolution": "node10",
           "allowJs": true,
-          "isolatedModules": true,
           "esModuleInterop": true,
           "emitDecoratorMetadata": true,
           "experimentalDecorators": true,
@@ -33,5 +32,8 @@
   },
   "transformIgnorePatterns": [
     "/node_modules/(?!(@nestjs/jwt)/)"
-  ]
+  ],
+  "moduleNameMapper": {
+    "^(\\.{1,2}/.*)\\.js$": "$1"
+  }
 }

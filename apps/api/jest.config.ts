@@ -9,12 +9,10 @@ const config: Config = {
     '^.+\\.(t|j)s$': [
       'ts-jest',
       {
-        // nodenext exige isolatedModules en ts-jest; Jest corre en CommonJS.
         tsconfig: {
           module: 'commonjs',
           moduleResolution: 'node10',
           allowJs: true,
-          isolatedModules: true,
           esModuleInterop: true,
           emitDecoratorMetadata: true,
           experimentalDecorators: true,
@@ -27,6 +25,8 @@ const config: Config = {
       },
     ],
   },
+  // Imports relativos con extension .js (cliente Prisma generado) -> .ts
+  moduleNameMapper: { '^(\\.{1,2}/.*)\\.js$': '$1' },
   transformIgnorePatterns: ['/node_modules/(?!(@nestjs/jwt)/)'],
   collectCoverageFrom: ['src/**/*.(t|j)s'],
   coverageDirectory: './coverage',
