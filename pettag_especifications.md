@@ -1,3 +1,5 @@
+> **Nota:** Este documento queda sustituido por [PETTAG_SPECIFICATION.md](PETTAG_SPECIFICATION.md) v2.0. Sus reglas de trabajo del agente (sección 15) están en [docs/REGLAS_DE_TRABAJO.md](docs/REGLAS_DE_TRABAJO.md).
+
 # PETTAG — Especificación funcional y técnica
 **Versión:** 1.0 — Documento inicial de definición
 **Estado:** Pendiente de revisión y aprobación técnica
