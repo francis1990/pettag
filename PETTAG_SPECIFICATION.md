@@ -1,7 +1,7 @@
 # PETTAG — Especificación funcional y técnica revisada
 
 **Versión:** 2.0 — Especificación de referencia
-**Estado:** Aprobada por el dueño el 2026-12-01 como especificación de referencia. La aprobación **no incluye** las decisiones pendientes de la sección 18 (dominio, correo, almacenamiento, residencia de datos, plazos de retención y demás temas de esa tabla) ni las propuestas marcadas como tales en el texto; siguen pendientes.
+**Estado:** Aprobada por el dueño el 2026-12-01 como especificación de referencia. La aprobación **no incluye** las decisiones pendientes de la sección 18 (dominio, correo, almacenamiento, residencia de datos, plazos de retención y demás temas de esa tabla) ni las propuestas marcadas como tales en el texto; siguen pendientes, salvo las filas Autenticación y Cookies de la sección 18, decididas el 2026-12-01 (ver §21 E).
 **Alcance:** Primera versión exclusivamente para mascotas
 **Reglas de trabajo del agente:** [docs/REGLAS_DE_TRABAJO.md](docs/REGLAS_DE_TRABAJO.md)
 **Decisiones del dueño y hoja de ruta:** [sección 21](#21-decisiones-del-dueño-y-hoja-de-ruta)
@@ -73,6 +73,8 @@ Una mascota posee:
 - Descripción autorizable públicamente.
 - Datos privados veterinarios opcionales: veterinario, alergias y medicación.
 - Fotografías, una principal y varias adicionales.
+
+  > Nota (2026-12-01): en V1 solo la foto principal; la galería pasa a V2. Ver §21 A.
 - Datos públicos autorizados.
 - Estado perdido y mensaje de búsqueda.
 - Uno o varios identificadores físicos.
@@ -465,7 +467,7 @@ Los detalles no incluirán tokens, datos privados ni información que permita en
 #### Propuesta de V1
 
 - Access token con JWT firmado y vida corta.
-- Refresh token opaco almacenado en cookie `HttpOnly`, `Secure`, `SameSite=Lax` o `Strict` según análisis de CORS.
+- Refresh token opaco almacenado en cookie `HttpOnly`, `Secure`, `SameSite=Lax` o `Strict` según análisis de CORS. (Decidido el 2026-12-01: `SameSite=Strict`, ver §21 E.)
 - Access token almacenado en memoria de la SPA.
 - Revocación por sesión.
 - Logout revoca la sesión actual.
@@ -519,6 +521,8 @@ Todas las operaciones privadas verifican propiedad antes de consultar o modifica
 | DELETE | `/pets/{petId}/photos/{photoId}` | Propietario |
 
 Las cargas usan URLs firmadas y limitan tamaño, tipo y cantidad. El EXIF sensible debe eliminarse. El procesamiento puede realizarse de forma asíncrona.
+
+> Nota (2026-12-01): en V1 solo la foto principal; la galería pasa a V2. Ver §21 A.
 
 #### Identificadores
 
@@ -661,6 +665,9 @@ Las operaciones públicas estarán aisladas en controladores específicos y util
 ### Propuesta inicial
 
 - Máximo 10 fotografías por mascota.
+
+  > Nota (2026-12-01): en V1 solo la foto principal; la galería pasa a V2. Ver §21 A.
+
 - 10 MB por archivo.
 - Tipos JPEG, PNG y WebP.
 - Escaneo antivirus si el proveedor lo permite.
@@ -820,13 +827,13 @@ Si se aprueba posteriormente:
 
 ## 18. Decisiones pendientes propuestas
 
-Estas decisiones no están aprobadas hasta confirmarse explícitamente:
+Estas decisiones no están aprobadas hasta confirmarse explícitamente, salvo las filas Autenticación y Cookies, decididas el 2026-12-01 (ver §21 E):
 
 | Tema | Recomendación inicial |
 |---|---|
-| Autenticación | JWT corto, refresh opaco en cookie segura |
+| Autenticación | JWT corto, refresh opaco en cookie segura — **Decidido 2026-12-01** (§21 E) |
 | Verificación de correo | Obligatoria para cambios sensibles |
-| Cookies | HttpOnly, Secure, SameSite |
+| Cookies | HttpOnly, Secure, SameSite — **Decidido 2026-12-01** (§21 E) |
 | Datos públicos | Nombre, especie, fotografía principal aprobada y contacto autorizado |
 | Datos privados | Veterinario, medicación, alergias y datos personales |
 | Canal de contacto | Formulario interno protegido |
@@ -929,7 +936,7 @@ Criterio: controles críticos aprobados y cobertura global de al menos 80 %.
 
 ## 21. Decisiones del dueño y hoja de ruta
 
-Estas decisiones complementan la especificación. Lo que siga pendiente sigue sujeto a la sección 18; nada de la sección 18 queda aprobado por esta sección.
+Estas decisiones complementan la especificación. Lo que siga pendiente sigue sujeto a la sección 18; de la sección 18 solo quedan decididas las filas Autenticación y Cookies (ver E).
 
 | Bloque | Estado | Alcance |
 |---|---|---|
@@ -937,6 +944,7 @@ Estas decisiones complementan la especificación. Lo que siga pendiente sigue su
 | B. Página pública personalizada | Decidido para V1 | Incluye una dependencia pendiente de aprobación |
 | C. Marco híbrido con IA | Decidido para V2 | Fuera de V1 |
 | D. Otras ideas de IA | Sin decidir | Ideas para más adelante |
+| E. Seguridad y publicación | Decidido | Complementa las secciones 7, 10 y 18 |
 
 ### A. Foto de perfil
 
@@ -949,6 +957,7 @@ Fecha: 2026-12-01 · Decidido por el dueño
 - Formatos JPG, PNG o WebP, de hasta 10 MB.
 - Recorte cuadrado.
 - Si no hay foto, se muestra una silueta según la especie.
+- En V1 solo la foto principal; la galería (hasta 10 fotos, §3 y §11) pasa a V2.
 
 ### B. Página pública personalizada (V1)
 
@@ -956,19 +965,38 @@ Fecha: 2026-12-01 · Decidido por el dueño
 
 La página pública es personalizada, no una plantilla genérica.
 
-- **Paleta de color:** 5–6 colores extraídos de la foto con un algoritmo, sin IA. Se calcula al subir la foto y se guarda con el perfil. Sus roles son acento, fondo, texto y decoración. El contraste WCAG AA está garantizado, con ajuste automático. Si la foto es oscura, clara o en escala de grises, o si no hay foto, se usa una base neutra cálida. El dueño puede ajustar el acento.
+- **Paleta de color:** 5–6 colores extraídos de la foto con un algoritmo, sin IA (sustituido el 2026-12-01: ver Diseño aprobado). Se calcula al subir la foto y se guarda con el perfil. Sus roles son acento, fondo, texto y decoración. El contraste WCAG AA está garantizado, con ajuste automático. Si la foto es oscura, clara o en escala de grises, o si no hay foto, se usa una base neutra cálida (sustituido el 2026-12-01: ver Diseño aprobado). El dueño puede ajustar el acento.
 - **Decoración y marco generativos (SVG):** la semilla es estable por mascota, así que son iguales siempre para la misma mascota y distintos entre mascotas. Los motivos dependen de la especie y usan los colores de la misma paleta.
 - **Estados:** normal; mascota perdida (con más urgencia); identificador inválido o desactivado (respuesta neutral).
 - **Tono de referencia:** la tarjeta de Google Sites del dueño, cálida, cercana y hecha a mano. La tipografía manuscrita se usa solo en titulares.
 - **Contacto:** mediante formulario protegido. El teléfono solo se muestra si el dueño lo activa.
 - **Pendiente:** la nueva dependencia para extraer la paleta necesita aprobación del dueño.
 
+#### Diseño aprobado (2026-12-01)
+
+Fecha: 2026-12-01 · Decidido por el dueño
+
+Fuente externa al repositorio (no es un enlace del repo): /home/francis/.orca/bots/design/pet_tag/pagina-publica/ (RESUMEN.md)
+
+- Paleta calculada en el servidor al subir la foto.
+- 11 colores a partir de un matiz, con luminosidades fijadas para cumplir AA.
+- El color se toma priorizando al animal (punto focal), no el fondo.
+- Fondo siempre claro; sin modo oscuro en V1.
+- Foto gris o sin foto: paleta de marca ámbar y terracota.
+- Modo perdida: banda roja fija, que no cambia con la foto, y botón de contacto más grande, antes del mensaje.
+- Tipografía: Caveat Brush solo en titulares; Nunito en el resto.
+- Teléfono oculto salvo opt-in, con aviso de visibilidad.
+- Formulario de contacto: mensaje obligatorio; nombre y email opcionales; retención de 90 días.
+- Editor del dueño: slider de matiz, punto focal y "otra decoración".
+- Datos públicos: solo los de la lista pública de §3, sin edad ni sexo.
+- Cada página conserva su versión de decoración hasta que el dueño pida otra.
+
 ### C. Marco híbrido con IA (V2, fuera de V1)
 
 Fecha: 2026-12-01 · Decidido por el dueño · Decidido para V2; no forma parte de V1.
 
 - La paleta se sigue calculando en local.
-- El prompt se arma solo con especie, sexo, paleta en hexadecimal, estilo y modo (normal o perdida).
+- El prompt se arma solo con especie, paleta en hexadecimal, estilo y modo (normal o perdida).
 - La foto y los datos personales nunca se envían a la IA.
 - El resultado es solo el marco, con el centro transparente y sin texto. Se genera una vez y se reutiliza para combinaciones parecidas.
 - Si la IA falla, se usa como alternativa la decoración generativa de V1.
@@ -977,14 +1005,16 @@ Fecha: 2026-12-01 · Decidido por el dueño · Decidido para V2; no forma parte 
 Plantilla del prompt, con marcadores de posición:
 
 ```
-Decorative hand-drawn frame for a pet profile, {sexo} {especie} theme, {estilo} style, colors {colores}, transparent empty center, no text, no animals, {modo_o_motivos}
+Decorative hand-drawn frame for a pet profile, {especie} theme, {estilo} style, colors {colores}, transparent empty center, no text, no animals, {modo_o_motivos}
 ```
 
 Ejemplo literal:
 
 ```
-Decorative hand-drawn frame for a pet profile, female dog theme, watercolor brush style, colors #C8432F, #1E1A1A, #E8C9A0, #F7F3EE, transparent empty center, no text, no animals, soft paw prints and organic waves
+Decorative hand-drawn frame for a pet profile, dog theme, watercolor brush style, colors #C8432F, #1E1A1A, #E8C9A0, #F7F3EE, transparent empty center, no text, no animals, soft paw prints and organic waves
 ```
+
+Corregido el 2026-12-01 por decisión del dueño: el prompt no usa el sexo de la mascota.
 
 ### D. Otras ideas de IA para más adelante (sin decidir)
 
@@ -994,6 +1024,17 @@ Ideas sin decidir; no son requisitos ni están aprobadas.
 - Sugerencia del mensaje de búsqueda.
 - Detección de especie y color.
 - Moderación de fotos.
+
+### E. Seguridad y publicación
+
+Fecha: 2026-12-01 · Decidido por el dueño
+
+- Sin licencia (todos los derechos reservados).
+- Swagger desactivado en producción.
+- Web y API en el mismo dominio (cookie SameSite=Strict).
+- Contraseñas con Argon2id (@node-rs/argon2) y rehash progresivo desde bcrypt.
+- Refresh token opaco en cookie HttpOnly, con sesiones revocables.
+- Límite de intentos con @nestjs/throttler.
 
 ---
 
