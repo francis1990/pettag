@@ -51,3 +51,4 @@ skills-lock.json
 # Respaldos y volcados con datos personales
 *.bundle
 *.sql.gz
+.vscode/
