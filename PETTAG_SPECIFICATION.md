@@ -12,7 +12,7 @@
 
 PetTag permite identificar mascotas mediante códigos QR y etiquetas NFC. Cualquier persona puede consultar, mediante una URL pública permanente, la información autorizada por el propietario y utilizar los canales de contacto habilitados.
 
-> Nota de compatibilidad (2026-12-01): esta especificación está redactada en español, pero no fija el idioma del producto como requisito. El primer mercado decidido es Estados Unidos (USD); el idioma (inglés o bilingüe) está pendiente. Ver §21 F.
+> Nota de compatibilidad (2026-12-01): esta especificación está redactada en español, pero no fija el idioma del producto como requisito. El primer mercado decidido es Estados Unidos (USD); el idioma (inglés o bilingüe) está pendiente. Decidido el 2026-12-02: producto bilingüe, inglés por defecto y español, con la página pública según el idioma del navegador y selector manual. Ver §21 F.
 
 ### Objetivos de V1
 
@@ -37,6 +37,8 @@ PetTag permite identificar mascotas mediante códigos QR y etiquetas NFC. Cualqu
 - Transferencia de propiedad de mascotas.
 - Geolocalización automática o seguimiento continuo.
 - MFA, aunque debe quedar preparado para una evolución futura.
+
+> Nota (2026-12-02): la identificación de personas (pulseras del sector salud) es una línea futura descrita en §21 H; no cambia el alcance de V1.
 
 > Nota de compatibilidad (2026-12-01): §21 F describe productos de pago único y una suscripción anual (Plus). Esta lista sigue excluyendo marketplace y pagos de V1; esta sección no decide si la venta de productos entra en V1 ni cuándo. La pasarela de pago está pendiente. Ver §21 F.
 
@@ -971,7 +973,9 @@ Estas decisiones complementan la especificación. Lo que siga pendiente sigue su
 | C. Marco híbrido con IA | Decidido para V2 | Fuera de V1 |
 | D. Otras ideas de IA | Sin decidir | Ideas para más adelante |
 | E. Seguridad y publicación | Decidido | Complementa las secciones 7, 10 y 18 |
-| F. Modelo de negocio y productos | Decidido | Complementa las secciones 2, 3 y 18; impacto en el modelo de datos pendiente de diseño |
+| F. Modelo de negocio y productos | Decidido | Complementa las secciones 2, 3 y 18; impacto en el modelo de datos pendiente de diseño; idioma decidido el 2026-12-02 |
+| G. Ideas por decidir (de la competencia) | Sin decidir | Ideas para evaluar; no son requisitos |
+| H. Visión a futuro (no V1) | Visión; no aprobado para implementar | Fuera de V1; nada de esta sección se implementa ahora |
 
 ### A. Foto de perfil
 
@@ -1074,7 +1078,7 @@ Fecha: 2026-12-01 · Decidido por el dueño
 **Mercado**
 
 - Primer mercado: Estados Unidos. Moneda: USD.
-- Pendiente: idioma (inglés o bilingüe), precios, pasarela de pago, leyes de privacidad estatales (p. ej. CCPA/CPRA) y correo comercial (CAN-SPAM).
+- Pendiente: idioma (inglés o bilingüe), precios, pasarela de pago, leyes de privacidad estatales (p. ej. CCPA/CPRA) y correo comercial (CAN-SPAM) (idioma decidido el 2026-12-02: ver Idioma y dominio).
 
 **Productos**
 
@@ -1099,6 +1103,72 @@ Fecha: 2026-12-01 · Decidido por el dueño
 - Life360: chapa QR de pago único; su negocio está en el GPS por suscripción.
 - Placas baratas en marketplaces.
 - Diferenciación: página personalizada con la paleta de la foto, contacto sin exponer el teléfono, y privacidad.
+
+**Idioma y dominio**
+
+Fecha: 2026-12-02 · Decidido por el dueño
+
+- Producto bilingüe: inglés por defecto, y español.
+- La página pública se muestra en el idioma del navegador de quien escanea, con selector manual.
+- Dominio: pendiente; debe ser definitivo antes de imprimir chapas reales.
+
+### G. Ideas por decidir (de la competencia)
+
+Fecha: 2026-12-02 · Estado: Sin decidir
+
+Ideas para evaluar; no son requisitos ni están aprobadas.
+
+**Prioritarias (prioridad)**
+
+1. Botón "Lo tengo yo" para quien encuentra a la mascota.
+2. Cartel de "Se busca" imprimible, con la paleta y el QR.
+3. Alianza con refugios (chapa al adoptar), y canal de veterinarias y tiendas con chapas sin dueño.
+4. Chapas NFC más QR, resistentes, con el nombre grabado de respaldo.
+5. Avisos de escaneo con ciudad aproximada, en el Plus.
+
+**Después**
+
+- Compartir ubicación de forma voluntaria (nunca automática).
+- Alerta a refugios cercanos.
+- Compartir con la familia.
+- Ficha médica con recordatorios.
+- Programas municipales.
+- Kits de regalo.
+
+**Descartado** (decidido por el dueño, 2026-12-02): GPS automático de quien escanea.
+
+**Lecciones**
+
+- Dejar claro lo gratuito.
+- No exponer el teléfono del dueño.
+
+### H. Visión a futuro (no V1)
+
+Fecha: 2026-12-02 · Estado: Visión; no aprobado para implementar
+
+> Nada de esta sección se implementa ahora. No forma parte de V1 ni del alcance aprobado.
+
+**GPS (posible V3)**
+
+- Collar de un socio integrado por API, no hardware propio.
+- Entidad Dispositivo separada de Identificación.
+- Tabla de posiciones particionada por fecha, con PostGIS o TimescaleDB, retención corta (30–90 días) y fuera de la ruta de la página pública.
+- La ubicación precisa es dato sensible (CCPA/CPRA): consentimiento explícito y borrado fácil.
+- Es distinto de la ubicación de quien escanea, que sigue prohibida.
+
+**Sector salud**
+
+- Pulseras para personas con alzhéimer y otras enfermedades que provocan desorientación, reutilizando placas, página pública, contacto protegido y modo perdida.
+- Requisitos a estudiar antes:
+  - HIPAA, si se vende a proveedores de salud;
+  - la regla de la FTC sobre notificación de brechas en apps de salud;
+  - leyes estatales de datos de salud (p. ej. Washington My Health My Data);
+  - el consentimiento del paciente o de su tutor;
+  - si la pulsera no se considera dispositivo médico.
+
+**Guía de arquitectura para no cerrar estas puertas**
+
+Los módulos de identificadores, página pública, contacto y modo perdida no deben tener lógica que dependa de "mascota" más allá de lo necesario. Nada de esto se implementa ahora.
 
 ---
 
