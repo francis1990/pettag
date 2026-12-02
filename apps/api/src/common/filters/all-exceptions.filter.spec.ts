@@ -111,4 +111,74 @@ describe('AllExceptionsFilter', () => {
     expect(JSON.stringify(r.body)).not.toContain('secreto');
     expect(run(Object.assign(new Error('too large'), { statusCode: 413 })).status).toBe(413);
   });
+
+  it('N-B: un 400 sin code propio (parser de JSON envuelto por Nest) devuelve mensaje fijo, sin eco', () => {
+    for (const message of [
+      'Unterminated string in JSON at position 44 (line 1 column 45)',
+      `Unexpected token 'h', "{"email": h"... is not valid JSON SECRETO-visible`,
+      "Failed to decode param '%E0%A4%A'",
+    ]) {
+      const r = run(new BadRequestException(message));
+      expect(r.status).toBe(400);
+      expect(r.body.code).toBe('BAD_REQUEST');
+      expect(r.body.message).toBe('Solicitud mal formada.');
+      expect(JSON.stringify(r.body)).not.toMatch(/SECRETO|position|decode/);
+    }
+  });
+
+  it('N-B: los 400 de la propia app (con code) conservan su mensaje', () => {
+    const r = run(new BadRequestException({ code: 'INVALID_TEXT', message: 'Texto inválido propio' }));
+    expect(r.body.code).toBe('INVALID_TEXT');
+    expect(r.body.message).toBe('Texto inválido propio');
+  });
+
+  describe('N-C: log de 500 sin inyección de líneas', () => {
+    function boom(message: string) {
+      return new Error(message);
+    }
+    const lines = () => String(errorSpy.mock.calls[0][0]).split('\n');
+
+    it('un mensaje con líneas "at ..." no llega al log; solo la pila real', () => {
+      run(boom('fallo ana@example.com\n    at evil (user-supplied-line:1:1)\n    at otra (x:2:2)'));
+      const logged = String(errorSpy.mock.calls[0][0]);
+      expect(logged).not.toContain('evil');
+      expect(logged).not.toContain('user-supplied-line');
+      expect(logged).not.toContain('otra');
+      expect(logged).not.toContain('ana@example.com');
+      const frames = lines().slice(1);
+      expect(frames.length).toBeGreaterThan(0);
+      for (const l of frames) expect(l).toMatch(/^ {4}at /);
+      expect(frames.join('\n')).toContain('all-exceptions.filter.spec');
+    });
+
+    it('con PrismaClientUnknownRequestError igual', () => {
+      const e = new Prisma.PrismaClientUnknownRequestError('x\n    at evil (a:1:1)', { clientVersion: 't' });
+      run(e);
+      expect(String(errorSpy.mock.calls[0][0])).not.toContain('evil');
+    });
+
+    it('la primera línea del log es la cabecera; ninguna línea extra sin "    at "', () => {
+      run(boom('uno\ndos\r\ntres\u2028cuatro\u0085'));
+      const [head, ...rest] = lines();
+      expect(head).toMatch(/^requestId=[0-9a-f-]{36} POST \/api\/v1\/pets -> 500 INTERNAL_ERROR error=Error$/);
+      for (const l of rest) expect(l).toMatch(/^ {4}at /);
+      expect(String(errorSpy.mock.calls[0][0])).not.toMatch(/uno|dos|tres|cuatro/);
+    });
+
+    it('un marco con caracteres de control se neutraliza', () => {
+      const e = new Error('m');
+      e.stack = `Error: m\n    at f (/x/a.ts:1:1)\n    at g (/x/\u001b[31mb\r.ts:2:2)`;
+      run(e);
+      const logged = String(errorSpy.mock.calls[0][0]);
+      expect(logged.includes('\u001b') || logged.includes('\r')).toBe(false);
+      expect(logged).toContain('at g (/x/?[31mb?.ts:2:2)');
+    });
+
+    it('si el mensaje no aparece en la pila no se registra ninguna línea de pila', () => {
+      const e = new Error('m');
+      e.stack = 'otra cabecera\n    at evil (a:1:1)';
+      run(e);
+      expect(String(errorSpy.mock.calls[0][0])).not.toContain('evil');
+    });
+  });
 });

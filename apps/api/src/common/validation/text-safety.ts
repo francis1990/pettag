@@ -1,3 +1,5 @@
+import { BadRequestException } from '@nestjs/common';
+
 // Comprobaciones de seguridad sobre texto de entrada (cuerpo, query, parámetros).
 // Se rechaza (no se normaliza en silencio) lo que PostgreSQL o los logs no deben recibir.
 
@@ -42,3 +44,7 @@ export const TEXT_PROBLEM_MESSAGES: Record<TextProblem, string> = {
     'Los textos no pueden contener caracteres de control (salvo salto de línea y tabulación) ni surrogates sueltos.',
   depth: 'La solicitud supera la profundidad máxima permitida.',
 };
+
+/** 400 con `code` propio: el filtro conserva su mensaje (los 400 sin `code` se tratan como del parser). */
+export const textProblemException = (problem: TextProblem) =>
+  new BadRequestException({ code: 'INVALID_TEXT', message: TEXT_PROBLEM_MESSAGES[problem] });

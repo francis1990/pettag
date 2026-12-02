@@ -435,6 +435,14 @@ d('Batería QA (PostgreSQL real)', () => {
       await call('N-03ok', api().get('/api/v1/pets?x=hola%20%F0%9F%90%B6').set(auth(u.token)), 200);
     });
 
+    it('N-B: parámetro mal codificado y UUID inválido → 400 con mensaje fijo / propio, sin eco', async () => {
+      const bad = await call('N-B-param', api().get('/api/v1/pets/%E0%A4%A').set(auth(u.token)), 400);
+      expect(bad.body.message).toBe('Solicitud mal formada.');
+      const uuid = await call('N-B-uuid', api().get('/api/v1/pets/no-es-uuid').set(auth(u.token)), 400);
+      expect(uuid.body.code).toBe('INVALID_UUID');
+      expect(JSON.stringify(uuid.body)).not.toContain('no-es-uuid');
+    });
+
     it('N-04: un UUID en mayúsculas se normaliza a minúsculas (200), no 404', async () => {
       const upper = petId.toUpperCase();
       expect(upper).not.toBe(petId);

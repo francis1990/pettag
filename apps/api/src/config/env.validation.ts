@@ -2,11 +2,15 @@
 // Sin dependencias nuevas. Los mensajes nombran la variable, nunca su valor.
 
 const MIN_JWT_SECRET_BYTES = 32;
+// Un secreto de 32 bytes con muy pocos símbolos distintos ('aaaa…', '0000…', 'passwordpassword…')
+// es débil aunque cumpla la longitud. `openssl rand -base64 48` da ~40 distintos.
+const MIN_DISTINCT_SECRET_CHARS = 12;
+const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '0.0.0.0', '[::1]', '::1']);
 const KNOWN_PLACEHOLDERS = [
   'development-only-secret-change-me',
   'change-me',
   'changeme',
-  'ci-only-not-a-real-secret',
+  'ci-only',
   'reemplazar_con',
 ];
 
@@ -54,9 +58,45 @@ export const THROTTLE_ENV_VARS = [
   'THROTTLE_REGISTER_LIMIT',
 ] as const;
 
+function isLocalOrigin(origin: string): boolean {
+  try {
+    const host = new URL(origin).hostname.toLowerCase();
+    return LOCAL_HOSTS.has(host) || host.endsWith('.localhost');
+  } catch {
+    return false;
+  }
+}
+
+/** Orígenes de CORS_ORIGINS no válidos en producción (sin citar su valor). */
+function corsProblems(raw: string): string[] {
+  const problems: string[] = [];
+  const origins = raw.split(',').map((o) => o.trim()).filter(Boolean);
+  if (origins.length === 0) problems.push('CORS_ORIGINS no contiene ningún origen');
+  if (origins.includes('*')) problems.push('CORS_ORIGINS no puede ser "*" en producción');
+  if (origins.some((o) => o !== '*' && isLocalOrigin(o))) {
+    problems.push('CORS_ORIGINS no puede incluir localhost ni 127.0.0.1 en producción');
+  }
+  if (origins.some((o) => o !== '*' && !/^https?:\/\/[^/\s]+$/i.test(o))) {
+    problems.push('CORS_ORIGINS debe ser una lista de orígenes http(s)://host[:puerto] sin ruta');
+  }
+  return problems;
+}
+
+/** Credenciales de DATABASE_URL: usuario y contraseña (decodificados), o null si no es una URL. */
+function dbCredentials(url: string): { user: string; password: string } | null {
+  try {
+    const u = new URL(url);
+    return { user: decodeURIComponent(u.username), password: decodeURIComponent(u.password) };
+  } catch {
+    return null;
+  }
+}
+
 export function validateEnv(config: Record<string, unknown>): Record<string, unknown> {
   const errors: string[] = [];
-  const isProduction = config.NODE_ENV === 'production';
+  // NODE_ENV se compara normalizado: 'Production' o ' production ' también cuentan como producción.
+  const nodeEnv = typeof config.NODE_ENV === 'string' ? config.NODE_ENV.trim().toLowerCase() : '';
+  const isProduction = nodeEnv === 'production';
 
   const jwtSecret = config.JWT_SECRET;
   if (!isNonEmpty(jwtSecret)) {
@@ -69,6 +109,10 @@ export function validateEnv(config: Record<string, unknown>): Record<string, unk
     );
   } else if (isPlaceholder(jwtSecret)) {
     errors.push('JWT_SECRET contiene un valor de ejemplo conocido; genera uno propio');
+  } else if (new Set(jwtSecret).size < MIN_DISTINCT_SECRET_CHARS) {
+    errors.push(
+      `JWT_SECRET es demasiado repetitivo (menos de ${MIN_DISTINCT_SECRET_CHARS} caracteres distintos). Genera uno con: openssl rand -base64 48`,
+    );
   }
 
   const databaseUrl = config.DATABASE_URL;
@@ -78,8 +122,16 @@ export function validateEnv(config: Record<string, unknown>): Record<string, unk
     errors.push('DATABASE_URL contiene una contraseña de ejemplo conocida; define la real');
   }
 
-  if (isProduction && !isNonEmpty(config.CORS_ORIGINS)) {
-    errors.push('CORS_ORIGINS es obligatorio cuando NODE_ENV=production');
+  if (isProduction) {
+    if (!isNonEmpty(config.CORS_ORIGINS)) {
+      errors.push('CORS_ORIGINS es obligatorio cuando NODE_ENV=production');
+    } else {
+      errors.push(...corsProblems(config.CORS_ORIGINS));
+    }
+    const creds = isNonEmpty(databaseUrl) ? dbCredentials(databaseUrl) : null;
+    if (creds && creds.user.toLowerCase() === 'postgres' && creds.password.toLowerCase() === 'postgres') {
+      errors.push('DATABASE_URL usa las credenciales por defecto postgres:postgres en producción');
+    }
   }
 
   if (parseTrustProxy(config.TRUST_PROXY) === null) {
@@ -98,5 +150,5 @@ export function validateEnv(config: Record<string, unknown>): Record<string, unk
       `Configuración de entorno inválida:\n${errors.map((e) => `  - ${e}`).join('\n')}`,
     );
   }
-  return config;
+  return { ...config, ...(typeof config.NODE_ENV === 'string' ? { NODE_ENV: nodeEnv } : {}) };
 }

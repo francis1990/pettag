@@ -1,5 +1,5 @@
-import { ArgumentMetadata, BadRequestException, Injectable, PipeTransform } from '@nestjs/common';
-import { findTextProblem, TEXT_PROBLEM_MESSAGES } from '../validation/text-safety';
+import { ArgumentMetadata, Injectable, PipeTransform } from '@nestjs/common';
+import { findTextProblem, textProblemException } from '../validation/text-safety';
 
 /**
  * Rechaza con 400, en cuerpo, query y parámetros y antes de la validación:
@@ -11,7 +11,7 @@ export class RejectNulCharsPipe implements PipeTransform {
   transform(value: unknown, metadata: ArgumentMetadata) {
     if (metadata.type !== 'custom') {
       const problem = findTextProblem(value);
-      if (problem) throw new BadRequestException(TEXT_PROBLEM_MESSAGES[problem]);
+      if (problem) throw textProblemException(problem);
     }
     return value;
   }

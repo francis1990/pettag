@@ -37,6 +37,8 @@ const STATUS_CODES: Record<number, string> = {
   429: 'TOO_MANY_REQUESTS',
 };
 
+const PARSER_400_MESSAGE = 'Solicitud mal formada.';
+
 const GENERIC_500: Mapped = {
   status: HttpStatus.INTERNAL_SERVER_ERROR,
   code: 'INTERNAL_ERROR',
@@ -85,7 +87,10 @@ function fromHttpException(exception: HttpException): Mapped {
       details = { errors };
       if (status === 400 && code === 'BAD_REQUEST') code = 'VALIDATION_ERROR';
     } else if (typeof body.message === 'string') {
-      message = body.message;
+      // Un 400 sin `code` propio viene del parser de Express/body-parser (Nest lo envuelve en
+      // BadRequestException conservando el mensaje de V8, que puede citar un trozo del cuerpo):
+      // se responde con un mensaje fijo. Los 400 de la propia app llevan `code`.
+      message = status === 400 && typeof body.code !== 'string' ? PARSER_400_MESSAGE : body.message;
     }
   }
   return { status, code, message, details };
@@ -107,6 +112,26 @@ function fromHttpError(error: unknown): Mapped | null {
     code: STATUS_CODES[status] ?? 'HTTP_ERROR',
     message: messages[status] ?? 'Solicitud inválida.',
   };
+}
+
+/**
+ * Marcos de pila para el log, sin el encabezado `Name: message`: el mensaje puede contener
+ * líneas que empiecen por "at " (inyección de líneas de log), así que solo se toma lo que viene
+ * DESPUÉS del mensaje. Cada marco se limpia de caracteres de control y se acota.
+ */
+export function safeFrames(exception: unknown, max = 8): string {
+  if (!(exception instanceof Error) || typeof exception.stack !== 'string') return '';
+  const { stack, message } = exception;
+  const start = stack.indexOf(message);
+  if (start < 0) return '';
+  return stack
+    .slice(start + message.length)
+    .split('\n')
+    .filter((l) => /^\s+at\s/.test(l))
+    .slice(0, max)
+    // eslint-disable-next-line no-control-regex
+    .map((l) => `    ${l.trim().replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, '?').slice(0, 300)}`)
+    .join('\n');
 }
 
 @Catch()
@@ -160,14 +185,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
     const name = exception instanceof Error ? exception.constructor.name : typeof exception;
     // eslint-disable-next-line no-control-regex
     const path = String(request.path ?? '').replace(/[\u0000-\u001f\u007f]/g, '?').slice(0, 200);
-    const frames =
-      exception instanceof Error && exception.stack
-        ? exception.stack
-            .split('\n')
-            .filter((l) => l.trimStart().startsWith('at '))
-            .slice(0, 8)
-            .join('\n')
-        : '';
+    const frames = safeFrames(exception);
     this.logger.error(
       `requestId=${requestId} ${request.method} ${path} -> ${mapped.status} ${mapped.code} error=${name}` +
         (prismaCode ? ` prisma=${prismaCode}` : '') +
