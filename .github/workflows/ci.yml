@@ -41,4 +41,4 @@ jobs:
         env:
           # Valor ficticio: el e2e no abre conexion a BD
           DATABASE_URL: postgresql://ci:ci@127.0.0.1:1/ci
-          JWT_SECRET: ci-only-not-a-real-secret
+          JWT_SECRET: ci-only-fictitious-jwt-secret-0123456789abcdef

@@ -31,7 +31,7 @@ export class UsersService {
 
     return {
       user,
-      accessToken: await this.createAccessToken(user.id, user.email),
+      accessToken: await this.createAccessToken(user.id),
     };
   }
 
@@ -50,7 +50,7 @@ export class UsersService {
 
     return {
       user: { id: user.id, email: user.email, status: user.status },
-      accessToken: await this.createAccessToken(user.id, user.email),
+      accessToken: await this.createAccessToken(user.id),
     };
   }
 
@@ -61,7 +61,8 @@ export class UsersService {
     });
   }
 
-  private createAccessToken(id: string, email: string) {
-    return this.jwt.signAsync({ sub: id, email });
+  private createAccessToken(id: string) {
+    // Solo `sub`: el email no viaja en el token.
+    return this.jwt.signAsync({ sub: id });
   }
 }
