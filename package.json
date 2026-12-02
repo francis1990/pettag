@@ -13,5 +13,11 @@
     "test": "npm --prefix apps/api run test",
     "test:e2e": "npm --prefix apps/api run test:e2e",
     "lint": "npm --prefix apps/api run lint"
+  },
+  "overrides": {
+    "effect": "3.22.4",
+    "glob": "14.0.6",
+    "minimatch@>=7 <11.0.8": "11.0.9",
+    "cross-spawn": "7.1.2"
   }
 }

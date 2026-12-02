@@ -1,17 +1,16 @@
-import { Controller, Get, Request, UseGuards } from '@nestjs/common';
+import { Controller, Get, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import { AuthUser, CurrentUser } from '../../common/auth/auth-user';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
-import { UsersService } from './users.service';
 
 @ApiTags('users')
 @ApiBearerAuth()
 @Controller('users')
 export class UsersMeController {
-  constructor(private readonly users: UsersService) {}
-
   @Get('me')
   @UseGuards(JwtAuthGuard)
-  me(@Request() req: { user: { sub: string } }) {
-    return this.users.findById(req.user.sub);
+  me(@CurrentUser() user: AuthUser) {
+    // El guard ya cargó al usuario activo y no borrado; sin él responde 401.
+    return { id: user.id, email: user.email, status: user.status, createdAt: user.createdAt };
   }
 }

@@ -1,5 +1,16 @@
-import { Body, Controller, Delete, Get, Param, Patch, Post, Request, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Param,
+  ParseUUIDPipe,
+  Patch,
+  Post,
+  UseGuards,
+} from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import { AuthUser, CurrentUser } from '../../common/auth/auth-user';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { CreatePetDto } from './dto/create-pet.dto';
 import { UpdatePetDto } from './dto/update-pet.dto';
@@ -13,31 +24,31 @@ export class PetsController {
   constructor(private readonly pets: PetsService) {}
 
   @Get()
-  findAll(@Request() req: { user: { sub: string } }) {
-    return this.pets.findAll(req.user.sub);
+  findAll(@CurrentUser() user: AuthUser) {
+    return this.pets.findAll(user.id);
   }
 
   @Post()
-  create(@Request() req: { user: { sub: string } }, @Body() dto: CreatePetDto) {
-    return this.pets.create(req.user.sub, dto);
+  create(@CurrentUser() user: AuthUser, @Body() dto: CreatePetDto) {
+    return this.pets.create(user.id, dto);
   }
 
   @Get(':petId')
-  findOne(@Request() req: { user: { sub: string } }, @Param('petId') petId: string) {
-    return this.pets.findOne(req.user.sub, petId);
+  findOne(@CurrentUser() user: AuthUser, @Param('petId', new ParseUUIDPipe()) petId: string) {
+    return this.pets.findOne(user.id, petId);
   }
 
   @Patch(':petId')
   update(
-    @Request() req: { user: { sub: string } },
-    @Param('petId') petId: string,
+    @CurrentUser() user: AuthUser,
+    @Param('petId', new ParseUUIDPipe()) petId: string,
     @Body() dto: UpdatePetDto,
   ) {
-    return this.pets.update(req.user.sub, petId, dto);
+    return this.pets.update(user.id, petId, dto);
   }
 
   @Delete(':petId')
-  remove(@Request() req: { user: { sub: string } }, @Param('petId') petId: string) {
-    return this.pets.remove(req.user.sub, petId);
+  remove(@CurrentUser() user: AuthUser, @Param('petId', new ParseUUIDPipe()) petId: string) {
+    return this.pets.remove(user.id, petId);
   }
 }
