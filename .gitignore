@@ -31,3 +31,23 @@ npm-debug.log*
 
 # Sistema / editor
 .DS_Store
+
+# Configuración local de agentes de IA y editores (no se versiona)
+.claude/
+.agents/
+.agent/
+.windsurf/
+.cursor/
+.codex/
+.gemini/
+.aider*
+AGENTS.md
+CLAUDE.md
+GEMINI.md
+skills-lock.json
+.idea/
+*.swp
+
+# Respaldos y volcados con datos personales
+*.bundle
+*.sql.gz
