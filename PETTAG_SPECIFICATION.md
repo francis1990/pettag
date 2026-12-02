@@ -12,6 +12,8 @@
 
 PetTag permite identificar mascotas mediante códigos QR y etiquetas NFC. Cualquier persona puede consultar, mediante una URL pública permanente, la información autorizada por el propietario y utilizar los canales de contacto habilitados.
 
+> Nota de compatibilidad (2026-12-01): esta especificación está redactada en español, pero no fija el idioma del producto como requisito. El primer mercado decidido es Estados Unidos (USD); el idioma (inglés o bilingüe) está pendiente. Ver §21 F.
+
 ### Objetivos de V1
 
 - Gestionar propietarios y cuentas autenticadas.
@@ -36,6 +38,8 @@ PetTag permite identificar mascotas mediante códigos QR y etiquetas NFC. Cualqu
 - Geolocalización automática o seguimiento continuo.
 - MFA, aunque debe quedar preparado para una evolución futura.
 
+> Nota de compatibilidad (2026-12-01): §21 F describe productos de pago único y una suscripción anual (Plus). Esta lista sigue excluyendo marketplace y pagos de V1; esta sección no decide si la venta de productos entra en V1 ni cuándo. La pasarela de pago está pendiente. Ver §21 F.
+
 ## 2. Usuarios y permisos
 
 ### Propietario confirmado
@@ -49,6 +53,8 @@ PetTag permite identificar mascotas mediante códigos QR y etiquetas NFC. Cualqu
 - Consultar historial de escaneos.
 - Gestionar preferencias y entregas de notificaciones.
 
+> Nota de compatibilidad (2026-12-01): (1) El Producto 1 no necesita cuenta: la página la rellena pet_tag al imprimir, así que hasta reclamar la chapa no hay propietario con cuenta que pueda gestionarla. Pendiente: cómo se vincula una chapa sin cuenta a un propietario. (2) §21 F reserva los avisos al escanear y las entregas de notificaciones al Plus; esta lista los da por incluidos para todo propietario. Pendiente: qué avisos conserva un propietario sin Plus. (3) §21 F asigna el modo perdido al Producto 2; no consta si el Producto 1 o el Plus lo incluyen. Pendiente de decisión. Ver §21 F.
+
 ### Visitante confirmado
 
 - Escanear QR o abrir una URL NFC sin autenticarse.
@@ -61,6 +67,8 @@ Un visitante no puede consultar identificadores internos, propietarios, direccio
 ### Administrador
 
 No se implementará un panel administrativo complejo en V1. Si se necesita soporte, se utilizarán permisos técnicos mínimos separados de los permisos públicos y privados. El acceso de soporte debe auditarse y no debe convertirse en acceso global a datos personales.
+
+> Nota de compatibilidad (2026-12-01): el Producto 1 exige que pet_tag rellene la página al imprimir y emita códigos de reclamación de un solo uso. Son operaciones internas que esta sección no contempla. Pendiente de diseño: alcance y permisos de ese flujo, que no debe convertirse en acceso global a datos personales. Ver §21 F.
 
 ## 3. Modelo funcional
 
@@ -106,6 +114,8 @@ La única exposición pública inicial debe componerse explícitamente desde:
 
 Cualquier campo nuevo se deberá añadir primero a una matriz de privacidad y luego a un DTO público concreto.
 
+> Nota de compatibilidad (2026-12-01): el Producto 1 se entrega impreso con "contacto" y sin cuenta. Esta sección exige que el teléfono sea privado salvo opt-in del propietario, y el contacto público habitual es el formulario. Pendiente de decisión: si la chapa impresa muestra el formulario o un teléfono; en ese caso, quién activa el opt-in. Ver §21 F.
+
 ### Política pública propuesta
 
 - Todo dato privado por defecto.
@@ -120,6 +130,8 @@ Cualquier campo nuevo se deberá añadir primero a una matriz de privacidad y lu
 ### Identificador físico
 
 Cada mascota puede tener uno o varios identificadores físicos.
+
+> Nota de compatibilidad (2026-12-01): §21 F reserva "varias chapas" al Plus. Esta sección ya permite varios identificadores por mascota sin condición de plan. Pendiente de decisión: cuántas chapas incluye cada producto (1, 2 y Plus). Ver §21 F.
 
 Un identificador contiene:
 
@@ -174,6 +186,8 @@ stateDiagram-v2
 - La reactivación estará permitida únicamente para etiquetas no sustituidas ni revocadas.
 - Toda transición debe registrar usuario, fecha y motivo razonado.
 
+> Nota de compatibilidad (2026-12-01): tal como se formula en §21 F, la regla "ninguna chapa deja de funcionar" se aplica al vencimiento del Plus. No cambia las transiciones de esta sección: la desactivación, la sustitución y la revocación administrativa siguen pudiendo dejar una URL sin perfil público. Pendiente de decisión: si la revocación administrativa puede aplicarse por impago u otros motivos. Ver §21 F.
+
 ## 5. Modelo de datos
 
 ### Entidades
@@ -212,6 +226,8 @@ erDiagram
     IDENTIFICATION ||--o{ CONTACT_REQUEST : receives
     USER ||--o{ NOTIFICATION_DELIVERY : receives
 ```
+
+> Nota de compatibilidad (2026-12-01): `Pet.ownerId` e `Identification.petId` son obligatorios en este modelo, y la chapa sin dueño del Producto 1 no encaja con ellos. Pendiente de diseño, no aprobado ni implementado: chapa sin dueño con código de reclamación de un solo uso, derechos por cuenta o mascota con fecha de vencimiento, y registro de pedidos o de impresión. Ver §21 F.
 
 ### Campos mínimos por entidad
 
@@ -585,6 +601,8 @@ La implementación inicial utilizará un formulario interno que no exponga direc
 
 El canal real se implementará detrás de una interfaz de aplicación para permitir cambios futuros de proveedor.
 
+> Nota de compatibilidad (2026-12-01): un canal protegido para que el propietario responda presupone una cuenta. Con el Producto 1, sin cuenta, ese canal no existe hasta reclamar la chapa. Pendiente de decisión: cómo llega el aviso de contacto al propietario hasta entonces. Ver §21 F.
+
 ## 9. Historial de escaneos y retención
 
 ### Datos registrados
@@ -614,6 +632,8 @@ El canal real se implementará detrás de una interfaz de aplicación para permi
 - Datos eliminados: borrado lógico con posterior borrado físico según la política aprobada.
 
 Estas condiciones deben confirmar residencias de datos y obligaciones locales antes del lanzamiento.
+
+> Nota de compatibilidad (2026-12-01): los plazos de retención y el borrado no contradicen "ninguna chapa deja de funcionar", pero sí chocan con "sin perder datos" de §21 F si el historial de escaneos se considera dato del producto. Pendiente de decisión: qué datos se conservan cuando vence el Plus y si el historial forma parte de lo que no se pierde. Para el mercado de EE. UU. queda además pendiente revisar las leyes estatales de privacidad (p. ej. CCPA/CPRA). Ver §21 F.
 
 ## 10. Seguridad
 
@@ -783,6 +803,8 @@ La transferencia de propiedad queda fuera de V1.
 
 No se implementará un endpoint ni un proceso de soporte informal que reasigne `Pet.ownerId` directamente.
 
+> Nota de compatibilidad (2026-12-01): la reclamación de una chapa sin dueño (código de un solo uso, Producto 1) no es transferencia de una mascota existente, pero también asigna el propietario. Esta sección prohíbe reasignarlo sin un proceso diseñado y auditado. Pendiente de diseño: si una chapa ya reclamada puede pasar a otro propietario y si eso cuenta como transferencia. Ver §21 F.
+
 Si se aprueba posteriormente:
 
 - Se usará una solicitud temporal.
@@ -849,6 +871,8 @@ Estas decisiones no están aprobadas hasta confirmarse explícitamente, salvo la
 | Residencia de datos | Pendiente según mercado objetivo |
 | Despliegue | Contenedores detrás de reverse proxy |
 | Pagos | Fuera de V1 |
+
+> Nota de compatibilidad (2026-12-01): la fila Pagos sigue en "Fuera de V1", mientras §21 F define productos de pago único y suscripción anual. No se decide aquí si la venta entra en V1; la pasarela está pendiente. La fila Transferencia se entiende como se explica en §15 (reclamación de chapa). Residencia de datos sigue pendiente aunque el primer mercado ya esté decidido (Estados Unidos). El proveedor de correo comercial (CAN-SPAM) también está pendiente, y es distinto de los avisos de sistema. Ver §21 F.
 
 ## 19. Criterios de aceptación de la arquitectura
 
@@ -932,6 +956,8 @@ Criterio: una consulta genera como máximo el aviso configurado.
 
 Criterio: controles críticos aprobados y cobertura global de al menos 80 %.
 
+> Nota de compatibilidad (2026-12-01): ninguna fase cubre los productos de §21 F: pedidos e impresión, códigos de reclamación, suscripción Plus ni pagos. Las Fases 5 y 6 incluyen avisos y entregas de correo como funciones base, que §21 F reserva al Plus. Pendiente de decisión: en qué fase o versión entran los productos 1, 2 y Plus. El marco IA sigue en V2, como indica §21 C. Ver §21 F.
+
 ---
 
 ## 21. Decisiones del dueño y hoja de ruta
@@ -945,6 +971,7 @@ Estas decisiones complementan la especificación. Lo que siga pendiente sigue su
 | C. Marco híbrido con IA | Decidido para V2 | Fuera de V1 |
 | D. Otras ideas de IA | Sin decidir | Ideas para más adelante |
 | E. Seguridad y publicación | Decidido | Complementa las secciones 7, 10 y 18 |
+| F. Modelo de negocio y productos | Decidido | Complementa las secciones 2, 3 y 18; impacto en el modelo de datos pendiente de diseño |
 
 ### A. Foto de perfil
 
@@ -958,6 +985,8 @@ Fecha: 2026-12-01 · Decidido por el dueño
 - Recorte cuadrado.
 - Si no hay foto, se muestra una silueta según la especie.
 - En V1 solo la foto principal; la galería (hasta 10 fotos, §3 y §11) pasa a V2.
+
+> Nota de compatibilidad (2026-12-01): "la foto es privada hasta que el dueño la apruebe" no encaja con el Producto 1, que se imprime con foto y se entrega sin cuenta: nadie puede aprobarla antes de imprimir. Pendiente de decisión: si la foto impresa se aprueba al hacer el pedido u otra forma. Ver §21 F.
 
 ### B. Página pública personalizada (V1)
 
@@ -990,6 +1019,8 @@ Fuente externa al repositorio (no es un enlace del repo): /home/francis/.orca/bo
 - Editor del dueño: slider de matiz, punto focal y "otra decoración".
 - Datos públicos: solo los de la lista pública de §3, sin edad ni sexo.
 - Cada página conserva su versión de decoración hasta que el dueño pida otra.
+
+> Nota de compatibilidad (2026-12-01): esta sección no distingue productos. Según §21 F, el editor del dueño y el diseño personalizado son del Producto 2, y el Producto 1 se rellena al imprimir. Pendiente de decisión: si la página del Producto 1 lleva paleta y decoración personalizadas, y si la banda de modo perdida es para todos los productos o solo para los de pago. Ver §21 F.
 
 ### C. Marco híbrido con IA (V2, fuera de V1)
 
@@ -1035,6 +1066,39 @@ Fecha: 2026-12-01 · Decidido por el dueño
 - Contraseñas con Argon2id (@node-rs/argon2) y rehash progresivo desde bcrypt.
 - Refresh token opaco en cookie HttpOnly, con sesiones revocables.
 - Límite de intentos con @nestjs/throttler.
+
+### F. Modelo de negocio y productos
+
+Fecha: 2026-12-01 · Decidido por el dueño
+
+**Mercado**
+
+- Primer mercado: Estados Unidos. Moneda: USD.
+- Pendiente: idioma (inglés o bilingüe), precios, pasarela de pago, leyes de privacidad estatales (p. ej. CCPA/CPRA) y correo comercial (CAN-SPAM).
+
+**Productos**
+
+- **Producto 1, chapa básica (pago único).** Se imprime y entrega con nombre, foto y contacto. El cliente no necesita cuenta. La página la rellena pet_tag al imprimir y apunta igualmente a `/p/<clave>`. Incluye un código para reclamar el perfil y pasar al Producto 2 o 3.
+- **Producto 2, chapa con perfil (pago único).** Cuenta propia y permanente: editar datos, foto, diseño personalizado y modo perdida.
+- **Producto 3, Plus (suscripción anual).** Avisos al escanear, campaña de búsqueda, varias chapas y, en V2, el marco IA (§21 C).
+
+**Regla de continuidad**
+
+- Ninguna chapa deja de funcionar. Al vencer el Plus, la chapa vuelve al nivel del producto que tenga, sin perder datos.
+- Descartados: el perfil que caduca, y el QR estático con los datos dentro, porque expone el teléfono y no se puede actualizar.
+
+**Impacto en el modelo de datos (pendiente de diseño; no aprobado ni implementado)**
+
+- Chapa sin dueño, con código de reclamación de un solo uso.
+- Plan o derechos por cuenta o mascota, con fecha de vencimiento.
+- Registro de pedidos o de impresión.
+
+**Contexto de competencia (sin precios)**
+
+- PetHub: perfil básico gratis y premium por suscripción.
+- Life360: chapa QR de pago único; su negocio está en el GPS por suscripción.
+- Placas baratas en marketplaces.
+- Diferenciación: página personalizada con la paleta de la foto, contacto sin exponer el teléfono, y privacidad.
 
 ---
 
