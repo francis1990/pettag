@@ -4,6 +4,7 @@
 **Estado:** Aprobada por el dueño el 2026-12-01 como especificación de referencia. La aprobación **no incluye** las decisiones pendientes de la sección 18 (dominio, correo, almacenamiento, residencia de datos, plazos de retención y demás temas de esa tabla) ni las propuestas marcadas como tales en el texto; siguen pendientes.
 **Alcance:** Primera versión exclusivamente para mascotas
 **Reglas de trabajo del agente:** [docs/REGLAS_DE_TRABAJO.md](docs/REGLAS_DE_TRABAJO.md)
+**Decisiones del dueño y hoja de ruta:** [sección 21](#21-decisiones-del-dueño-y-hoja-de-ruta)
 
 > Este documento corrige las ambigüedades identificadas en la auditoría técnica. Las decisiones marcadas como **propuesta** requieren aprobación expresa; las **confirmadas** pertenecen al alcance original y no deben interpretarse como decisiones futuras.
 
@@ -923,6 +924,76 @@ Criterio: una consulta genera como máximo el aviso configurado.
 - Observabilidad.
 
 Criterio: controles críticos aprobados y cobertura global de al menos 80 %.
+
+---
+
+## 21. Decisiones del dueño y hoja de ruta
+
+Estas decisiones complementan la especificación. Lo que siga pendiente sigue sujeto a la sección 18; nada de la sección 18 queda aprobado por esta sección.
+
+| Bloque | Estado | Alcance |
+|---|---|---|
+| A. Foto de perfil | Decidido | Complementa las secciones 3 y 11 |
+| B. Página pública personalizada | Decidido para V1 | Incluye una dependencia pendiente de aprobación |
+| C. Marco híbrido con IA | Decidido para V2 | Fuera de V1 |
+| D. Otras ideas de IA | Sin decidir | Ideas para más adelante |
+
+### A. Foto de perfil
+
+Fecha: 2026-12-01 · Decidido por el dueño
+
+- Opcional al crear la mascota, pero muy recomendada: si no hay foto, se avisa de que el perfil está incompleto.
+- En V1 hay una foto principal; la galería se añadirá después.
+- La foto es privada hasta que el dueño la apruebe como pública.
+- Se eliminan los metadatos EXIF y la ubicación.
+- Formatos JPG, PNG o WebP, de hasta 10 MB.
+- Recorte cuadrado.
+- Si no hay foto, se muestra una silueta según la especie.
+
+### B. Página pública personalizada (V1)
+
+Fecha: 2026-12-01 · Decidido por el dueño
+
+La página pública es personalizada, no una plantilla genérica.
+
+- **Paleta de color:** 5–6 colores extraídos de la foto con un algoritmo, sin IA. Se calcula al subir la foto y se guarda con el perfil. Sus roles son acento, fondo, texto y decoración. El contraste WCAG AA está garantizado, con ajuste automático. Si la foto es oscura, clara o en escala de grises, o si no hay foto, se usa una base neutra cálida. El dueño puede ajustar el acento.
+- **Decoración y marco generativos (SVG):** la semilla es estable por mascota, así que son iguales siempre para la misma mascota y distintos entre mascotas. Los motivos dependen de la especie y usan los colores de la misma paleta.
+- **Estados:** normal; mascota perdida (con más urgencia); identificador inválido o desactivado (respuesta neutral).
+- **Tono de referencia:** la tarjeta de Google Sites del dueño, cálida, cercana y hecha a mano. La tipografía manuscrita se usa solo en titulares.
+- **Contacto:** mediante formulario protegido. El teléfono solo se muestra si el dueño lo activa.
+- **Pendiente:** la nueva dependencia para extraer la paleta necesita aprobación del dueño.
+
+### C. Marco híbrido con IA (V2, fuera de V1)
+
+Fecha: 2026-12-01 · Decidido por el dueño · Decidido para V2; no forma parte de V1.
+
+- La paleta se sigue calculando en local.
+- El prompt se arma solo con especie, sexo, paleta en hexadecimal, estilo y modo (normal o perdida).
+- La foto y los datos personales nunca se envían a la IA.
+- El resultado es solo el marco, con el centro transparente y sin texto. Se genera una vez y se reutiliza para combinaciones parecidas.
+- Si la IA falla, se usa como alternativa la decoración generativa de V1.
+- **Pendiente para V2:** proveedor de IA, coste y estilos disponibles.
+
+Plantilla del prompt, con marcadores de posición:
+
+```
+Decorative hand-drawn frame for a pet profile, {sexo} {especie} theme, {estilo} style, colors {colores}, transparent empty center, no text, no animals, {modo_o_motivos}
+```
+
+Ejemplo literal:
+
+```
+Decorative hand-drawn frame for a pet profile, female dog theme, watercolor brush style, colors #C8432F, #1E1A1A, #E8C9A0, #F7F3EE, transparent empty center, no text, no animals, soft paw prints and organic waves
+```
+
+### D. Otras ideas de IA para más adelante (sin decidir)
+
+Ideas sin decidir; no son requisitos ni están aprobadas.
+
+- Recorte del fondo de la foto.
+- Sugerencia del mensaje de búsqueda.
+- Detección de especie y color.
+- Moderación de fotos.
 
 ---
 
