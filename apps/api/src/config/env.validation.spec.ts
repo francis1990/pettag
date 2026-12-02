@@ -67,3 +67,26 @@ describe('validateEnv', () => {
     }
   });
 });
+
+describe('validateEnv: TRUST_PROXY y límites del throttler', () => {
+  it('acepta TRUST_PROXY ausente, vacío y enteros 0..5', () => {
+    for (const v of [undefined, '', '0', '1', '5']) {
+      expect(() => validateEnv({ ...valid, TRUST_PROXY: v })).not.toThrow();
+    }
+  });
+
+  it('rechaza true, listas, negativos y más de 5 saltos', () => {
+    for (const v of ['true', 'loopback', '1,2', '-1', '6', '1.5', 'yes']) {
+      expect(() => validateEnv({ ...valid, TRUST_PROXY: v })).toThrow(/TRUST_PROXY/);
+    }
+  });
+
+  it('valida los límites THROTTLE_* (enteros positivos)', () => {
+    expect(() =>
+      validateEnv({ ...valid, THROTTLE_LOGIN_LIMIT: '10', THROTTLE_REGISTER_LIMIT: '5' }),
+    ).not.toThrow();
+    for (const v of ['0', 'abc', '-3', '1e3', '100001']) {
+      expect(() => validateEnv({ ...valid, THROTTLE_GLOBAL_LIMIT: v })).toThrow(/THROTTLE_GLOBAL_LIMIT/);
+    }
+  });
+});

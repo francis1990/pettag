@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { JwtModule } from '@nestjs/jwt';
+import { PasswordHasher } from '../../common/crypto/password-hasher';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { JWT_ALGORITHM, JWT_AUDIENCE, JWT_EXPIRES_IN, JWT_ISSUER } from './auth.constants';
 import { UsersController } from './users.controller';
@@ -30,7 +31,7 @@ import { UsersService } from './users.service';
     }),
   ],
   controllers: [UsersController, UsersMeController],
-  providers: [UsersService, JwtAuthGuard],
+  providers: [UsersService, JwtAuthGuard, PasswordHasher],
   exports: [UsersService, JwtAuthGuard, JwtModule],
 })
 export class UsersModule {}

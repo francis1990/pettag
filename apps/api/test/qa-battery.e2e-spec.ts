@@ -13,6 +13,12 @@ import { configureApp } from '../src/app.setup';
 import { JWT_AUDIENCE, JWT_ISSUER } from '../src/modules/users/auth.constants';
 import { PrismaService } from '../src/shared/prisma/prisma.service';
 
+// La batería hace cientos de peticiones desde una sola IP: se suben los límites del throttler
+// (el comportamiento de rate limit se prueba en throttling.e2e-spec.ts con los límites reales).
+process.env.THROTTLE_GLOBAL_LIMIT = '100000';
+process.env.THROTTLE_LOGIN_LIMIT = '100000';
+process.env.THROTTLE_REGISTER_LIMIT = '100000';
+
 const enabled = process.env.E2E_DB === '1';
 const d = enabled ? describe : describe.skip;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;

@@ -1,16 +1,22 @@
 import { Prisma } from '../../../generated/prisma/client';
 import { ConflictException, Injectable, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
-import bcrypt from 'bcryptjs';
+import { PasswordHasher } from '../../common/crypto/password-hasher';
 import { PrismaService } from '../../shared/prisma/prisma.service';
 import { RegisterDto } from './dto/register.dto';
 import { LoginDto } from './dto/login.dto';
+
+const BCRYPT_COST = 12;
+// Hash bcrypt (coste 12) de un valor aleatorio descartado. Se compara contra él cuando el
+// usuario no existe para que login tarde lo mismo exista o no el email (QA F-06).
+const DUMMY_PASSWORD_HASH = '$2b$12$Jh4efdmH9MOlqmvM65SdNe4DI38l0lWSgcxUrwV9lvU1xwRoxf3ma';
 
 @Injectable()
 export class UsersService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly jwt: JwtService,
+    private readonly hasher: PasswordHasher,
   ) {}
 
   async register(dto: RegisterDto) {
@@ -20,7 +26,7 @@ export class UsersService {
       throw this.emailTaken();
     }
 
-    const passwordHash = await bcrypt.hash(dto.password, 12);
+    const passwordHash = await this.hasher.hash(dto.password, BCRYPT_COST);
     let user;
     try {
       user = await this.prisma.user.create({
@@ -49,12 +55,12 @@ export class UsersService {
     const email = dto.email.trim().toLowerCase();
     const user = await this.prisma.user.findUnique({ where: { email } });
 
-    if (!user || user.deletedAt || user.status !== 'ACTIVE') {
-      throw this.invalidCredentials();
-    }
-
-    const valid = await bcrypt.compare(dto.password, user.passwordHash);
-    if (!valid) {
+    // Siempre se hace una comparación bcrypt (real o ficticia) antes de decidir.
+    const valid = await this.hasher.compare(
+      dto.password,
+      user?.passwordHash ?? DUMMY_PASSWORD_HASH,
+    );
+    if (!user || !valid || user.deletedAt || user.status !== 'ACTIVE') {
       throw this.invalidCredentials();
     }
 
