@@ -1,3 +1,4 @@
+import { Prisma } from '../../../generated/prisma/client';
 import { ConflictException, Injectable, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import bcrypt from 'bcryptjs';
@@ -16,18 +17,27 @@ export class UsersService {
     const email = dto.email.trim().toLowerCase();
     const existing = await this.prisma.user.findUnique({ where: { email } });
     if (existing) {
-      throw new ConflictException('Email is already registered');
+      throw this.emailTaken();
     }
 
     const passwordHash = await bcrypt.hash(dto.password, 12);
-    const user = await this.prisma.user.create({
-      data: {
-        email,
-        passwordHash,
-        status: 'ACTIVE',
-      },
-      select: { id: true, email: true, status: true, createdAt: true },
-    });
+    let user;
+    try {
+      user = await this.prisma.user.create({
+        data: {
+          email,
+          passwordHash,
+          status: 'ACTIVE',
+        },
+        select: { id: true, email: true, status: true, createdAt: true },
+      });
+    } catch (error) {
+      // Carrera de registro: otra petición creó el mismo email entre la consulta y el alta.
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        throw this.emailTaken();
+      }
+      throw error;
+    }
 
     return {
       user,
@@ -40,12 +50,12 @@ export class UsersService {
     const user = await this.prisma.user.findUnique({ where: { email } });
 
     if (!user || user.deletedAt || user.status !== 'ACTIVE') {
-      throw new UnauthorizedException('Invalid credentials');
+      throw this.invalidCredentials();
     }
 
     const valid = await bcrypt.compare(dto.password, user.passwordHash);
     if (!valid) {
-      throw new UnauthorizedException('Invalid credentials');
+      throw this.invalidCredentials();
     }
 
     return {
@@ -54,10 +64,14 @@ export class UsersService {
     };
   }
 
-  async findById(id: string) {
-    return this.prisma.user.findFirst({
-      where: { id, deletedAt: null },
-      select: { id: true, email: true, status: true, createdAt: true },
+  private invalidCredentials() {
+    return new UnauthorizedException({ code: 'INVALID_CREDENTIALS', message: 'Invalid credentials' });
+  }
+
+  private emailTaken() {
+    return new ConflictException({
+      code: 'EMAIL_ALREADY_REGISTERED',
+      message: 'Email is already registered',
     });
   }
 

@@ -1,5 +1,6 @@
 import { ExecutionContext, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
+import { PrismaService } from '../../shared/prisma/prisma.service';
 import { JwtAuthGuard } from './jwt-auth.guard';
 import {
   JWT_ALGORITHM,
@@ -35,14 +36,40 @@ function ctx(authorization?: string) {
 
 describe('JwtAuthGuard', () => {
   const jwt = makeJwt();
-  const guard = new JwtAuthGuard(jwt);
+  const findFirst = jest.fn();
+  const prisma = { user: { findFirst } } as unknown as PrismaService;
+  const dbUser = { id: UUID, email: 'ana@example.com', status: 'ACTIVE', createdAt: new Date() };
+  const guard = new JwtAuthGuard(jwt, prisma);
+  beforeEach(() => findFirst.mockReset().mockResolvedValue(dbUser));
   const raw = new JwtService({ secret: SECRET }); // sin opciones: para forjar tokens
 
-  it('acepta un token válido y expone el payload', async () => {
+  it('acepta un token válido y expone un AuthUser cargado de la BD', async () => {
     const token = await jwt.signAsync({ sub: UUID });
     const { context, request } = ctx(`Bearer ${token}`);
     await expect(guard.canActivate(context)).resolves.toBe(true);
-    expect((request.user as { sub: string }).sub).toBe(UUID);
+    expect(request.user).toEqual(dbUser);
+    expect(findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: UUID, status: 'ACTIVE', deletedAt: null } }),
+    );
+  });
+
+  it('rechaza (401) si el usuario no existe, está borrado o no está activo', async () => {
+    const token = await jwt.signAsync({ sub: UUID });
+    findFirst.mockResolvedValueOnce(null);
+    await expect(guard.canActivate(ctx(`Bearer ${token}`).context)).rejects.toBeInstanceOf(
+      UnauthorizedException,
+    );
+    findFirst.mockResolvedValueOnce({ ...dbUser, status: 'DISABLED' });
+    await expect(guard.canActivate(ctx(`Bearer ${token}`).context)).rejects.toBeInstanceOf(
+      UnauthorizedException,
+    );
+  });
+
+  it('no consulta la BD si el token es inválido', async () => {
+    await expect(guard.canActivate(ctx('Bearer basura').context)).rejects.toBeInstanceOf(
+      UnauthorizedException,
+    );
+    expect(findFirst).not.toHaveBeenCalled();
   });
 
   it('el token emitido usa HS256, iss/aud/15m y no lleva email', async () => {
