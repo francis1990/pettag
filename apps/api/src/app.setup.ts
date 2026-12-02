@@ -1,6 +1,7 @@
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { parseTrustProxy } from './config/env.validation';
+import { QueryTextGuard } from './common/guards/query-text.guard';
 import { RejectNulCharsPipe } from './common/pipes/reject-nul-chars.pipe';
 
 /** Configuración común de la app (la usan main.ts y las pruebas e2e). */
@@ -10,6 +11,7 @@ export function configureApp(app: INestApplication) {
   const hops = parseTrustProxy(app.get(ConfigService).get('TRUST_PROXY')) ?? 0;
   app.getHttpAdapter().getInstance().set('trust proxy', hops);
   app.setGlobalPrefix('api/v1');
+  app.useGlobalGuards(new QueryTextGuard());
   app.useGlobalPipes(
     new RejectNulCharsPipe(),
     new ValidationPipe({

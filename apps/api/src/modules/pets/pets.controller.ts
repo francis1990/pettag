@@ -4,7 +4,6 @@ import {
   Delete,
   Get,
   Param,
-  ParseUUIDPipe,
   Patch,
   Post,
   UseGuards,
@@ -12,6 +11,7 @@ import {
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { AuthUser, CurrentUser } from '../../common/auth/auth-user';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
+import { LowercaseUuidPipe } from '../../common/pipes/lowercase-uuid.pipe';
 import { CreatePetDto } from './dto/create-pet.dto';
 import { UpdatePetDto } from './dto/update-pet.dto';
 import { PetsService } from './pets.service';
@@ -34,21 +34,21 @@ export class PetsController {
   }
 
   @Get(':petId')
-  findOne(@CurrentUser() user: AuthUser, @Param('petId', new ParseUUIDPipe()) petId: string) {
+  findOne(@CurrentUser() user: AuthUser, @Param('petId', new LowercaseUuidPipe()) petId: string) {
     return this.pets.findOne(user.id, petId);
   }
 
   @Patch(':petId')
   update(
     @CurrentUser() user: AuthUser,
-    @Param('petId', new ParseUUIDPipe()) petId: string,
+    @Param('petId', new LowercaseUuidPipe()) petId: string,
     @Body() dto: UpdatePetDto,
   ) {
     return this.pets.update(user.id, petId, dto);
   }
 
   @Delete(':petId')
-  remove(@CurrentUser() user: AuthUser, @Param('petId', new ParseUUIDPipe()) petId: string) {
+  remove(@CurrentUser() user: AuthUser, @Param('petId', new LowercaseUuidPipe()) petId: string) {
     return this.pets.remove(user.id, petId);
   }
 }

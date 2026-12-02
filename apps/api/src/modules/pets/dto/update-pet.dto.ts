@@ -10,13 +10,14 @@ import {
   ValidateIf,
 } from 'class-validator';
 import { IsBirthDate } from '../../../common/validation/is-birth-date.decorator';
+import { EmptyToNull } from '../../../common/validation/empty-to-null.decorator';
 import { Trimmed } from '../../../common/validation/trimmed.decorator';
 import { MAX_WEIGHT_KG, PetSexDto } from './create-pet.dto';
 
 /**
  * PATCH: todo es opcional (ausente = no cambia).
  * - Obligatorios (name, species, sex): `null` NO es válido (400).
- * - Opcionales: `null` o cadena vacía vacían el campo.
+ * - Opcionales: `null` o cadena vacía (también en birthDate y weightKg) vacían el campo.
  */
 export class UpdatePetDto {
   @ValidateIf((_o, v) => v !== undefined)
@@ -44,6 +45,7 @@ export class UpdatePetDto {
   sex?: PetSexDto;
 
   @IsOptional()
+  @EmptyToNull()
   @IsBirthDate()
   birthDate?: string | null;
 
@@ -54,6 +56,7 @@ export class UpdatePetDto {
   approximateAge?: string | null;
 
   @IsOptional()
+  @EmptyToNull()
   @IsNumber()
   @Min(0)
   @Max(MAX_WEIGHT_KG)

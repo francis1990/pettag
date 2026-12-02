@@ -361,6 +361,92 @@ d('Batería QA (PostgreSQL real)', () => {
     });
   });
 
+  describe('Hallazgos de QA sobre lotes 1-3 (N-01..N-04)', () => {
+    let u: Awaited<ReturnType<typeof register>>;
+    let petId: string;
+    beforeAll(async () => {
+      u = await register();
+      const res = await api()
+        .post('/api/v1/pets')
+        .set(auth(u.token))
+        .send(validPet({ birthDate: '2020-01-01', weightKg: 12.5, color: 'negro' }));
+      petId = res.body.id;
+    });
+    const patch = (body: unknown) =>
+      api().patch(`/api/v1/pets/${petId}`).set(auth(u.token)).send(body as object);
+
+    it('N-01: "" (o solo espacios) en birthDate y weightKg vacía el campo, como null', async () => {
+      const res = await call('N-01', patch({ birthDate: '', weightKg: '' }), 200);
+      expect(res.body.birthDate).toBeNull();
+      expect(res.body.weightKg).toBeNull();
+      await patch({ birthDate: '2020-01-01', weightKg: 3 }).expect(200);
+      const res2 = await call('N-01b', patch({ birthDate: '  ', weightKg: '  ' }), 200);
+      expect(res2.body.birthDate).toBeNull();
+      expect(res2.body.weightKg).toBeNull();
+    });
+
+    it('N-01: los valores inválidos siguen dando 400 (no se cuela basura como vacío)', async () => {
+      await call('N-01c', patch({ weightKg: 'abc' }), 400);
+      await call('N-01d', patch({ birthDate: 'no-es-fecha' }), 400);
+      await call('N-01e', patch({ weightKg: [] }), 400);
+    });
+
+    it('N-01: en el alta "" en birthDate/weightKg sigue siendo 400 (F-08); solo PATCH vacía', async () => {
+      await call('N-01f', api().post('/api/v1/pets').set(auth(u.token)).send(validPet({ birthDate: '' })), 400);
+      await call('N-01g', api().post('/api/v1/pets').set(auth(u.token)).send(validPet({ weightKg: '' })), 400);
+    });
+
+    it('N-02: surrogates sueltos y controles → 400 en alta y PATCH; \n, \t, emoji y ñ pasan', async () => {
+      for (const [id, bad] of [
+        ['lone-high', 'a\ud800'],
+        ['lone-low', '\udc00b'],
+        ['high-high', '\ud83d\ud83d'],
+        ['ctl-01', 'a\u0001'],
+        ['ctl-1f', 'a\u001f'],
+        ['ctl-7f', 'a\u007f'],
+        ['ctl-c1', 'a\u0085'],
+        ['ctl-cr', 'a\r'],
+        ['ctl-esc', 'a\u001b[31m'],
+      ] as const) {
+        await call(`N-02-${id}`, api().post('/api/v1/pets').set(auth(u.token)).send(validPet({ name: bad })), 400);
+        await call(`N-02-${id}-p`, patch({ description: bad }), 400);
+      }
+      await call('N-02-key', api().post('/api/v1/pets').set(auth(u.token)).send({ ...validPet(), ['a\u0001']: 1 }), 400);
+      const ok = await call(
+        'N-02-ok',
+        patch({ description: 'línea 1\n\tlínea 2 🐶 ñ', name: 'Ñandú 🦤' }),
+        200,
+      );
+      expect(ok.body.description).toBe('línea 1\n\tlínea 2 🐶 ñ');
+      expect(ok.body.name).toBe('Ñandú 🦤');
+    });
+
+    it('N-02: también en registro y login (email/contraseña)', async () => {
+      await call('N-02-reg', api().post('/api/v1/auth/register').send({ email: newEmail(), password: `${newPassword()}\u0007` }), 400);
+      await call('N-02-log', api().post('/api/v1/auth/login').send({ email: newEmail(), password: 'a\ud800b' }), 400);
+    });
+
+    it('N-03: NUL, control o surrogate suelto en la query string → 400 (en cualquier ruta)', async () => {
+      await call('N-03', api().get('/api/v1/pets?x=%00').set(auth(u.token)), 400);
+      await call('N-03b', api().get('/api/v1/pets?a%00b=1').set(auth(u.token)), 400);
+      await call('N-03c', api().get('/api/v1/pets?x=%01').set(auth(u.token)), 400);
+      await call('N-03d', api().get('/api/v1/health?x=%00'), 400);
+      await call('N-03e', api().get('/api/v1/pets?x[y]=%00').set(auth(u.token)), 400);
+      await call('N-03ok', api().get('/api/v1/pets?x=hola%20%F0%9F%90%B6').set(auth(u.token)), 200);
+    });
+
+    it('N-04: un UUID en mayúsculas se normaliza a minúsculas (200), no 404', async () => {
+      const upper = petId.toUpperCase();
+      expect(upper).not.toBe(petId);
+      await call('N-04-get', api().get(`/api/v1/pets/${upper}`).set(auth(u.token)), 200);
+      const res = await call('N-04-patch', api().patch(`/api/v1/pets/${upper}`).set(auth(u.token)).send({ color: 'gris' }), 200);
+      expect(res.body.id).toBe(petId);
+      await call('N-04-bad', api().get('/api/v1/pets/ZZZZ').set(auth(u.token)), 400);
+      await call('N-04-del', api().delete(`/api/v1/pets/${upper}`).set(auth(u.token)), 200);
+      await call('N-04-gone', api().get(`/api/v1/pets/${petId}`).set(auth(u.token)), 404);
+    });
+  });
+
   describe('Autorización entre propietarios (AUTHZ-*)', () => {
     it('B no ve, edita ni borra la mascota de A (404) y no cambia sus datos', async () => {
       const a = await register();
