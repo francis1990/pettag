@@ -8,16 +8,19 @@ import request from 'supertest';
 import { App } from 'supertest/types';
 import { AppController } from '../src/app.controller';
 import { AppService } from '../src/app.service';
-import { configureApp } from '../src/app.setup';
+import { APP_OPTIONS, configureApp } from '../src/app.setup';
 import { APP_FILTER, APP_GUARD } from '@nestjs/core';
 import { ThrottlerModule } from '@nestjs/throttler';
 import { AllExceptionsFilter } from '../src/common/filters/all-exceptions.filter';
 import { AppThrottlerGuard } from '../src/common/throttling/app-throttler.guard';
 import { buildThrottlerOptions } from '../src/common/throttling/throttler.config';
-import { validateEnv } from '../src/config/env.validation';
+import { DEFAULT_DEV_CORS_ORIGIN, validateEnv } from '../src/config/env.validation';
 import { PasswordHasher } from '../src/common/crypto/password-hasher';
 import { UsersModule } from '../src/modules/users/users.module';
 import { PrismaService } from '../src/shared/prisma/prisma.service';
+
+/** Origen permitido por defecto (CORS_ORIGINS sin definir): todo /auth exige Origin (M1). */
+const ORIGIN = DEFAULT_DEV_CORS_ORIGIN;
 
 const PASSWORD = `Aa1-${randomBytes(9).toString('hex')}`;
 const USER = { id: randomUUID(), email: 'ana@example.test', status: 'ACTIVE', deletedAt: null, createdAt: new Date() };
@@ -61,14 +64,14 @@ async function createApp(trustProxy?: string, limits = { global: 120, login: 5, 
       { provide: APP_GUARD, useClass: AppThrottlerGuard },
     ],
   }).compile();
-  const app = moduleRef.createNestApplication<INestApplication<App>>();
+  const app = moduleRef.createNestApplication<INestApplication<App>>(APP_OPTIONS);
   configureApp(app);
   await app.init();
   return app;
 }
 
 const login = (app: INestApplication<App>, body: object, ip?: string) => {
-  const r = request(app.getHttpServer()).post('/api/v1/auth/login');
+  const r = request(app.getHttpServer()).post('/api/v1/auth/login').set('Origin', ORIGIN);
   if (ip) r.set('X-Forwarded-For', ip);
   return r.send(body);
 };
@@ -119,7 +122,7 @@ describe('Rate limit de /auth/login (sin BD)', () => {
   it('el registro permite 3 por hora y por IP; el 4.º da 429 con Retry-After', async () => {
     const reg = () =>
       request(app.getHttpServer())
-        .post('/api/v1/auth/register')
+        .post('/api/v1/auth/register').set('Origin', ORIGIN)
         .send({ email: `n-${randomBytes(4).toString('hex')}@example.test`, password: PASSWORD });
     for (let i = 0; i < 3; i++) await reg().expect(201);
     const res = await reg();
@@ -206,7 +209,7 @@ describe('/health bajo carga de /auth/login', () => {
       const url = await app.getUrl();
       const flood = Array.from({ length: 50 }, (_, i) =>
         request(url)
-          .post('/api/v1/auth/login')
+          .post('/api/v1/auth/login').set('Origin', ORIGIN)
           .send({ email: `flood-${i}@example.test`, password: 'Incorrecta-123456' })
           .then((r) => r.status),
       );

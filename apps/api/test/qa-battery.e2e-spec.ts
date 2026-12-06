@@ -9,9 +9,13 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import request from 'supertest';
 import { App } from 'supertest/types';
 import { AppModule } from '../src/app.module';
-import { configureApp } from '../src/app.setup';
+import { APP_OPTIONS, configureApp } from '../src/app.setup';
+import { DEFAULT_DEV_CORS_ORIGIN } from '../src/config/env.validation';
 import { JWT_AUDIENCE, JWT_ISSUER } from '../src/modules/users/auth.constants';
 import { PrismaService } from '../src/shared/prisma/prisma.service';
+
+/** Origen permitido por defecto (CORS_ORIGINS sin definir): todo /auth exige Origin (M1). */
+const ORIGIN = DEFAULT_DEV_CORS_ORIGIN;
 
 // La batería hace cientos de peticiones desde una sola IP: se suben los límites del throttler
 // (el comportamiento de rate limit se prueba en throttling.e2e-spec.ts con los límites reales).
@@ -35,7 +39,7 @@ d('Batería QA (PostgreSQL real)', () => {
   const record = (id: string, status: number) => statuses.push({ id, status });
 
   async function register(email = newEmail(), password = newPassword()) {
-    const res = await api().post('/api/v1/auth/register').send({ email, password });
+    const res = await api().post('/api/v1/auth/register').set('Origin', ORIGIN).send({ email, password });
     record('register', res.status);
     expect(res.status).toBe(201);
     return { email, password, id: res.body.user.id as string, token: res.body.accessToken as string };
@@ -58,7 +62,7 @@ d('Batería QA (PostgreSQL real)', () => {
 
   beforeAll(async () => {
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
-    app = moduleRef.createNestApplication();
+    app = moduleRef.createNestApplication(APP_OPTIONS);
     configureApp(app);
     await app.init();
     prisma = app.get(PrismaService);
@@ -76,7 +80,7 @@ d('Batería QA (PostgreSQL real)', () => {
       const cases: [() => request.Test, number][] = [
         [() => api().get('/api/v1/users/me'), 401],
         [() => api().get('/api/v1/no-existe'), 404],
-        [() => api().post('/api/v1/auth/login').send({ email: 'x' }), 400],
+        [() => api().post('/api/v1/auth/login').set('Origin', ORIGIN).send({ email: 'x' }), 400],
       ];
       for (const [req, status] of cases) {
         const res = await call('fmt', req(), status);
@@ -95,7 +99,7 @@ d('Batería QA (PostgreSQL real)', () => {
       const email = newEmail();
       const password = newPassword();
       const results = await Promise.all(
-        Array.from({ length: 8 }, () => api().post('/api/v1/auth/register').send({ email, password })),
+        Array.from({ length: 8 }, () => api().post('/api/v1/auth/register').set('Origin', ORIGIN).send({ email, password })),
       );
       results.forEach((r) => record('REG-24', r.status));
       expect(results.filter((r) => r.status === 201)).toHaveLength(1);
@@ -105,21 +109,21 @@ d('Batería QA (PostgreSQL real)', () => {
 
     it('REG-03/04: duplicado exacto o en mayúsculas → 409', async () => {
       const u = await register();
-      await call('REG-03', api().post('/api/v1/auth/register').send({ email: u.email, password: newPassword() }), 409);
-      await call('REG-04', api().post('/api/v1/auth/register').send({ email: u.email.toUpperCase(), password: newPassword() }), 409);
+      await call('REG-03', api().post('/api/v1/auth/register').set('Origin', ORIGIN).send({ email: u.email, password: newPassword() }), 409);
+      await call('REG-04', api().post('/api/v1/auth/register').set('Origin', ORIGIN).send({ email: u.email.toUpperCase(), password: newPassword() }), 409);
     });
 
     it('NUL en email o contraseña → 400', async () => {
-      await call('REG-NUL-a', api().post('/api/v1/auth/register').send({ email: 'a\u0000@example.test', password: newPassword() }), 400);
-      await call('REG-NUL-b', api().post('/api/v1/auth/register').send({ email: newEmail(), password: `${newPassword()}\u0000` }), 400);
-      await call('LOG-NUL', api().post('/api/v1/auth/login').send({ email: newEmail(), password: 'a\u0000b' }), 400);
+      await call('REG-NUL-a', api().post('/api/v1/auth/register').set('Origin', ORIGIN).send({ email: 'a\u0000@example.test', password: newPassword() }), 400);
+      await call('REG-NUL-b', api().post('/api/v1/auth/register').set('Origin', ORIGIN).send({ email: newEmail(), password: `${newPassword()}\u0000` }), 400);
+      await call('LOG-NUL', api().post('/api/v1/auth/login').set('Origin', ORIGIN).send({ email: newEmail(), password: 'a\u0000b' }), 400);
     });
 
     it('REG-15/16/19/34-36: JSON roto, text/plain, mass assignment, cuerpo enorme', async () => {
-      await call('REG-15', api().post('/api/v1/auth/register').set('Content-Type', 'application/json').send('{"email":'), 400);
-      await call('REG-16', api().post('/api/v1/auth/register').set('Content-Type', 'text/plain').send('hola'), 400);
-      await call('REG-19', api().post('/api/v1/auth/register').send({ email: newEmail(), password: newPassword(), role: 'ADMIN', status: 'ACTIVE' }), 400);
-      await call('VAL-36', api().post('/api/v1/auth/register').send({ email: newEmail(), password: newPassword(), x: 'a'.repeat(2_000_000) }), 413);
+      await call('REG-15', api().post('/api/v1/auth/register').set('Origin', ORIGIN).set('Content-Type', 'application/json').send('{"email":'), 400);
+      await call('REG-16', api().post('/api/v1/auth/register').set('Origin', ORIGIN).set('Content-Type', 'text/plain').send('hola'), 415);
+      await call('REG-19', api().post('/api/v1/auth/register').set('Origin', ORIGIN).send({ email: newEmail(), password: newPassword(), role: 'ADMIN', status: 'ACTIVE' }), 400);
+      await call('VAL-36', api().post('/api/v1/auth/register').set('Origin', ORIGIN).send({ email: newEmail(), password: newPassword(), x: 'a'.repeat(2_000_000) }), 413);
     });
   });
 
@@ -436,8 +440,8 @@ d('Batería QA (PostgreSQL real)', () => {
     });
 
     it('N-02: también en registro y login (email/contraseña)', async () => {
-      await call('N-02-reg', api().post('/api/v1/auth/register').send({ email: newEmail(), password: `${newPassword()}\u0007` }), 400);
-      await call('N-02-log', api().post('/api/v1/auth/login').send({ email: newEmail(), password: 'a\ud800b' }), 400);
+      await call('N-02-reg', api().post('/api/v1/auth/register').set('Origin', ORIGIN).send({ email: newEmail(), password: `${newPassword()}\u0007` }), 400);
+      await call('N-02-log', api().post('/api/v1/auth/login').set('Origin', ORIGIN).send({ email: newEmail(), password: 'a\ud800b' }), 400);
     });
 
     it('N-03: NUL, control o surrogate suelto en la query string → 400 (en cualquier ruta)', async () => {
@@ -490,10 +494,10 @@ d('Batería QA (PostgreSQL real)', () => {
   describe('Login (LOG-*)', () => {
     it('LOG-01/02/12/13: correcto, erróneo, borrado y deshabilitado', async () => {
       const u = await register();
-      await call('LOG-01', api().post('/api/v1/auth/login').send({ email: u.email, password: u.password }), 201);
-      await call('LOG-02', api().post('/api/v1/auth/login').send({ email: u.email, password: 'Incorrecta-123456' }), 401);
+      await call('LOG-01', api().post('/api/v1/auth/login').set('Origin', ORIGIN).send({ email: u.email, password: u.password }), 201);
+      await call('LOG-02', api().post('/api/v1/auth/login').set('Origin', ORIGIN).send({ email: u.email, password: 'Incorrecta-123456' }), 401);
       await prisma.user.update({ where: { id: u.id }, data: { status: 'DISABLED' } });
-      await call('LOG-13', api().post('/api/v1/auth/login').send({ email: u.email, password: u.password }), 401);
+      await call('LOG-13', api().post('/api/v1/auth/login').set('Origin', ORIGIN).send({ email: u.email, password: u.password }), 401);
     });
   });
 });

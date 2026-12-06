@@ -3,9 +3,9 @@ import { ConfigService } from '@nestjs/config';
 import { parseCorsOrigins } from '../../config/env.validation';
 
 /**
- * CSRF en las rutas que actúan con la cookie del refresh (/auth/refresh y /auth/logout).
- * Primera barrera: la cookie es SameSite=Strict. Segunda: la petición debe traer `Origin` y estar
- * en CORS_ORIGINS. Los navegadores envían `Origin` en todo POST (también del mismo origen), así
+ * CSRF en todo /auth: refresh y logout usan la cookie del refresh, y login y registro la fijan
+ * (login CSRF, M1). Primera barrera: la cookie es SameSite=Strict y la API solo acepta JSON.
+ * Segunda: la petición debe traer `Origin` y estar en CORS_ORIGINS. Los navegadores envían `Origin` en todo POST (también del mismo origen), así
  * que su ausencia indica un cliente que no es la SPA y se rechaza.
  */
 @Injectable()

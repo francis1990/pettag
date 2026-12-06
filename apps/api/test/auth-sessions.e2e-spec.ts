@@ -7,7 +7,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import request from 'supertest';
 import { App } from 'supertest/types';
 import { AppModule } from '../src/app.module';
-import { configureApp } from '../src/app.setup';
+import { APP_OPTIONS, configureApp } from '../src/app.setup';
 import { PasswordHasher } from '../src/common/crypto/password-hasher';
 import { REFRESH_COOKIE_NAME } from '../src/modules/users/auth.constants';
 import { PrismaService } from '../src/shared/prisma/prisma.service';
@@ -66,15 +66,15 @@ d('Auth v2: sesiones y refresh rotatorio (PostgreSQL real)', () => {
   async function registerAndLogin() {
     const email = newEmail();
     const password = newPassword();
-    await api().post('/api/v1/auth/register').send({ email, password }).expect(201);
-    const res = await api().post('/api/v1/auth/login').set('User-Agent', 'jest-e2e').send({ email, password }).expect(201);
+    await api().post('/api/v1/auth/register').set('Origin', ORIGIN).send({ email, password }).expect(201);
+    const res = await api().post('/api/v1/auth/login').set('Origin', ORIGIN).set('User-Agent', 'jest-e2e').send({ email, password }).expect(201);
     return { email, password, res, access: res.body.accessToken as string, rt: refreshCookie(res)!.value };
   }
 
   beforeAll(async () => {
     process.env.CORS_ORIGINS = ORIGIN;
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
-    app = moduleRef.createNestApplication();
+    app = moduleRef.createNestApplication(APP_OPTIONS);
     configureApp(app);
     await app.init();
     prisma = app.get(PrismaService);
@@ -109,7 +109,7 @@ d('Auth v2: sesiones y refresh rotatorio (PostgreSQL real)', () => {
   });
 
   it('el registro también abre sesión (cookie + access token con sid)', async () => {
-    const res = await api().post('/api/v1/auth/register').send({ email: newEmail(), password: newPassword() }).expect(201);
+    const res = await api().post('/api/v1/auth/register').set('Origin', ORIGIN).send({ email: newEmail(), password: newPassword() }).expect(201);
     expect(refreshCookie(res)?.attrs.httponly).toBe(true);
     await me(res.body.accessToken).expect(200);
   });
@@ -153,7 +153,7 @@ d('Auth v2: sesiones y refresh rotatorio (PostgreSQL real)', () => {
 
   it('la revocación de una familia no afecta a otra sesión del mismo usuario', async () => {
     const { email, password, rt } = await registerAndLogin();
-    const other = await api().post('/api/v1/auth/login').send({ email, password }).expect(201);
+    const other = await api().post('/api/v1/auth/login').set('Origin', ORIGIN).send({ email, password }).expect(201);
     await logout(rt).expect(204);
     await me(other.body.accessToken).expect(200);
     await refresh(refreshCookie(other)!.value).expect(200);
@@ -225,14 +225,14 @@ d('Auth v2: sesiones y refresh rotatorio (PostgreSQL real)', () => {
     await prisma.user.create({
       data: { email, passwordHash: await hasher.legacyBcryptHash(password, 10), status: 'ACTIVE' },
     });
-    await api().post('/api/v1/auth/login').send({ email, password: 'Incorrecta-123456' }).expect(401);
+    await api().post('/api/v1/auth/login').set('Origin', ORIGIN).send({ email, password: 'Incorrecta-123456' }).expect(401);
     expect((await prisma.user.findUnique({ where: { email } }))?.passwordHash).toMatch(/^\$2[aby]\$/);
-    const res = await api().post('/api/v1/auth/login').send({ email, password }).expect(201);
+    const res = await api().post('/api/v1/auth/login').set('Origin', ORIGIN).send({ email, password }).expect(201);
     await me(res.body.accessToken).expect(200);
     const after = (await prisma.user.findUnique({ where: { email } }))!.passwordHash;
     expect(after).toMatch(/^\$argon2id\$v=19\$m=19456,t=2,p=1\$/);
-    await api().post('/api/v1/auth/login').send({ email, password }).expect(201);
-    await api().post('/api/v1/auth/login').send({ email, password: 'Incorrecta-123456' }).expect(401);
+    await api().post('/api/v1/auth/login').set('Origin', ORIGIN).send({ email, password }).expect(201);
+    await api().post('/api/v1/auth/login').set('Origin', ORIGIN).send({ email, password: 'Incorrecta-123456' }).expect(401);
   });
 
   it('S8: cuenta bcrypt creada con más de 72 bytes entra con la contraseña completa y NO se rehashea', async () => {
@@ -240,11 +240,11 @@ d('Auth v2: sesiones y refresh rotatorio (PostgreSQL real)', () => {
     const password = `Aa1-${'ñ'.repeat(40)}`; // 84 bytes: bcrypt solo usó los primeros 72
     const legacy = await hasher.legacyBcryptHash(password, 10);
     await prisma.user.create({ data: { email, passwordHash: legacy, status: 'ACTIVE' } });
-    const res = await api().post('/api/v1/auth/login').send({ email, password }).expect(201);
+    const res = await api().post('/api/v1/auth/login').set('Origin', ORIGIN).send({ email, password }).expect(201);
     await me(res.body.accessToken).expect(200);
     // Sigue en bcrypt: rehashear fijaría la variante tecleada después del byte 72.
     expect((await prisma.user.findUnique({ where: { email } }))!.passwordHash).toBe(legacy);
-    await api().post('/api/v1/auth/login').send({ email, password: 'Incorrecta-123456' }).expect(401);
+    await api().post('/api/v1/auth/login').set('Origin', ORIGIN).send({ email, password: 'Incorrecta-123456' }).expect(401);
   });
 
   it('access token de otro usuario con sid ajeno → 401 (sid y sub deben casar)', async () => {

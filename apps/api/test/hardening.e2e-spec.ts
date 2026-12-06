@@ -8,11 +8,14 @@ import request from 'supertest';
 import { App } from 'supertest/types';
 import { AppController } from '../src/app.controller';
 import { AppService } from '../src/app.service';
-import { configureApp } from '../src/app.setup';
+import { APP_OPTIONS, configureApp } from '../src/app.setup';
 import { AllExceptionsFilter } from '../src/common/filters/all-exceptions.filter';
-import { validateEnv } from '../src/config/env.validation';
+import { DEFAULT_DEV_CORS_ORIGIN, validateEnv } from '../src/config/env.validation';
 import { UsersModule } from '../src/modules/users/users.module';
 import { PrismaService } from '../src/shared/prisma/prisma.service';
+
+/** Origen permitido por defecto (CORS_ORIGINS sin definir): todo /auth exige Origin (M1). */
+const ORIGIN = DEFAULT_DEV_CORS_ORIGIN;
 
 const fakePrisma = {
   user: {
@@ -50,7 +53,7 @@ describe('Endurecimiento de entrada (sin BD)', () => {
       controllers: [AppController],
       providers: [AppService, { provide: APP_FILTER, useClass: AllExceptionsFilter }],
     }).compile();
-    app = moduleRef.createNestApplication();
+    app = moduleRef.createNestApplication(APP_OPTIONS);
     configureApp(app);
     await app.init();
   });
@@ -61,42 +64,42 @@ describe('Endurecimiento de entrada (sin BD)', () => {
     const TOO_LONG = 'password must not exceed 256 bytes (UTF-8)';
 
     it('73..256 bytes ya pasan (Argon2id no trunca); 257 dan 400 con mensaje fijo', async () => {
-      await api().post('/api/v1/auth/register').send({ email: email(), password: pw(73) }).expect(201);
-      await api().post('/api/v1/auth/register').send({ email: email(), password: pw(256) }).expect(201);
-      const reg = await api().post('/api/v1/auth/register').send({ email: email(), password: pw(257) }).expect(400);
+      await api().post('/api/v1/auth/register').set('Origin', ORIGIN).send({ email: email(), password: pw(73) }).expect(201);
+      await api().post('/api/v1/auth/register').set('Origin', ORIGIN).send({ email: email(), password: pw(256) }).expect(201);
+      const reg = await api().post('/api/v1/auth/register').set('Origin', ORIGIN).send({ email: email(), password: pw(257) }).expect(400);
       expect(reg.body.code).toBe('VALIDATION_ERROR');
       expect(reg.body.details.errors).toContain(TOO_LONG);
-      await api().post('/api/v1/auth/login').send({ email: email(), password: pw(256) }).expect(401);
-      const log = await api().post('/api/v1/auth/login').send({ email: email(), password: pw(257) }).expect(400);
+      await api().post('/api/v1/auth/login').set('Origin', ORIGIN).send({ email: email(), password: pw(256) }).expect(401);
+      const log = await api().post('/api/v1/auth/login').set('Origin', ORIGIN).send({ email: email(), password: pw(257) }).expect(400);
       expect(log.body.details.errors).toContain(TOO_LONG);
     });
 
     it('cuenta bytes y no caracteres: 40 "ñ" (84 bytes) ahora pasa; 128 "ñ" (260 bytes) → 400; emoji', async () => {
       const long = base + 'ñ'.repeat(40);
       expect(Buffer.byteLength(long)).toBe(84);
-      await api().post('/api/v1/auth/register').send({ email: email(), password: long }).expect(201);
-      await api().post('/api/v1/auth/login').send({ email: email(), password: long }).expect(401);
+      await api().post('/api/v1/auth/register').set('Origin', ORIGIN).send({ email: email(), password: long }).expect(201);
+      await api().post('/api/v1/auth/login').set('Origin', ORIGIN).send({ email: email(), password: long }).expect(401);
       const tooLong = base + 'ñ'.repeat(128); // 132 caracteres, 260 bytes
-      await api().post('/api/v1/auth/register').send({ email: email(), password: tooLong }).expect(400);
-      await api().post('/api/v1/auth/login').send({ email: email(), password: tooLong }).expect(400);
+      await api().post('/api/v1/auth/register').set('Origin', ORIGIN).send({ email: email(), password: tooLong }).expect(400);
+      await api().post('/api/v1/auth/login').set('Origin', ORIGIN).send({ email: email(), password: tooLong }).expect(400);
       const emoji = base + '🐶'.repeat(63); // 4 + 252 = 256 bytes
       expect(Buffer.byteLength(emoji)).toBe(256);
-      await api().post('/api/v1/auth/register').send({ email: email(), password: emoji }).expect(201);
-      await api().post('/api/v1/auth/register').send({ email: email(), password: emoji + 'a' }).expect(400);
+      await api().post('/api/v1/auth/register').set('Origin', ORIGIN).send({ email: email(), password: emoji }).expect(201);
+      await api().post('/api/v1/auth/register').set('Origin', ORIGIN).send({ email: email(), password: emoji + 'a' }).expect(400);
     });
 
     it('la respuesta 400 no refleja la contraseña', async () => {
       const secret = `${base}${'Zz'.repeat(130)}`;
-      const res = await api().post('/api/v1/auth/register').send({ email: email(), password: secret }).expect(400);
+      const res = await api().post('/api/v1/auth/register').set('Origin', ORIGIN).send({ email: email(), password: secret }).expect(400);
       expect(JSON.stringify(res.body)).not.toContain('ZzZz');
     });
   });
 
   describe('N-B: 400 del parser de JSON con mensaje fijo', () => {
     const cases: [string, () => request.Test][] = [
-      ['JSON cortado', () => api().post('/api/v1/auth/login').set('Content-Type', 'application/json').send('{"email":"a@b.cc","password":"SECRETO-visible')],
-      ['JSON inválido', () => api().post('/api/v1/auth/login').set('Content-Type', 'application/json').send('{"email": hola-SECRETO}')],
-      ['vacío con content-type json y basura', () => api().post('/api/v1/auth/login').set('Content-Type', 'application/json').send('SECRETO')],
+      ['JSON cortado', () => api().post('/api/v1/auth/login').set('Origin', ORIGIN).set('Content-Type', 'application/json').send('{"email":"a@b.cc","password":"SECRETO-visible')],
+      ['JSON inválido', () => api().post('/api/v1/auth/login').set('Origin', ORIGIN).set('Content-Type', 'application/json').send('{"email": hola-SECRETO}')],
+      ['vacío con content-type json y basura', () => api().post('/api/v1/auth/login').set('Origin', ORIGIN).set('Content-Type', 'application/json').send('SECRETO')],
     ];
     it.each(cases)('%s → 400 "Solicitud mal formada." sin eco', async (_n, make) => {
       const res = await make();
@@ -107,9 +110,9 @@ describe('Endurecimiento de entrada (sin BD)', () => {
     });
 
     it('los errores de validación y de texto de la app siguen informando', async () => {
-      const v = await api().post('/api/v1/auth/login').send({ email: 'no-email', password: 'x' }).expect(400);
+      const v = await api().post('/api/v1/auth/login').set('Origin', ORIGIN).send({ email: 'no-email', password: 'x' }).expect(400);
       expect(v.body.code).toBe('VALIDATION_ERROR');
-      const t = await api().post('/api/v1/auth/login').send({ email: email(), password: 'a\u0001b' }).expect(400);
+      const t = await api().post('/api/v1/auth/login').set('Origin', ORIGIN).send({ email: email(), password: 'a\u0001b' }).expect(400);
       expect(t.body.code).toBe('INVALID_TEXT');
       expect(t.body.message).toMatch(/caracteres de control/);
     });
@@ -122,18 +125,18 @@ describe('Endurecimiento de entrada (sin BD)', () => {
       return v;
     };
     it('un objeto demasiado profundo da 400 con mensaje de profundidad, no se ignora', async () => {
-      const res = await api().post('/api/v1/auth/login').send({ email: email(), password: 'x', extra: nest(25) }).expect(400);
+      const res = await api().post('/api/v1/auth/login').set('Origin', ORIGIN).send({ email: email(), password: 'x', extra: nest(25) }).expect(400);
       expect(res.body.code).toBe('INVALID_TEXT');
       expect(res.body.message).toMatch(/profundidad/);
     });
     it('un NUL a más de 20 niveles ya no escapa a la comprobación', async () => {
-      const res = await api().post('/api/v1/auth/login').send({ email: email(), password: 'x', extra: nest(30) }).expect(400);
+      const res = await api().post('/api/v1/auth/login').set('Origin', ORIGIN).send({ email: email(), password: 'x', extra: nest(30) }).expect(400);
       expect(res.body.message).toMatch(/profundidad/);
     });
     it('un array profundo también', async () => {
       let v: unknown = 'x';
       for (let i = 0; i < 25; i++) v = [v];
-      const res = await api().post('/api/v1/auth/login').send({ email: email(), password: 'x', extra: v }).expect(400);
+      const res = await api().post('/api/v1/auth/login').set('Origin', ORIGIN).send({ email: email(), password: 'x', extra: v }).expect(400);
       expect(res.body.message).toMatch(/profundidad/);
     });
   });
@@ -154,7 +157,7 @@ describe('Endurecimiento de entrada (sin BD)', () => {
         throw new Error('db caída\n    at evil (user-supplied-line:1:1)');
       };
       try {
-        await api().post('/api/v1/auth/login').send({ email: email(), password: 'Aa1-xxxxxxxxxxxx' }).expect(500);
+        await api().post('/api/v1/auth/login').set('Origin', ORIGIN).send({ email: email(), password: 'Aa1-xxxxxxxxxxxx' }).expect(500);
         const logged = String(spy.mock.calls[0][0]);
         expect(logged).not.toContain('evil');
         expect(logged).not.toContain('user-supplied-line');

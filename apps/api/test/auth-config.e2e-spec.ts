@@ -7,10 +7,13 @@ import { Test } from '@nestjs/testing';
 import { randomBytes, randomUUID } from 'node:crypto';
 import request from 'supertest';
 import { App } from 'supertest/types';
-import { validateEnv } from '../src/config/env.validation';
+import { DEFAULT_DEV_CORS_ORIGIN, validateEnv } from '../src/config/env.validation';
 import { UsersModule } from '../src/modules/users/users.module';
 import { JWT_AUDIENCE, JWT_ISSUER } from '../src/modules/users/auth.constants';
 import { PrismaService } from '../src/shared/prisma/prisma.service';
+
+/** Origen permitido por defecto (CORS_ORIGINS sin definir): todo /auth exige Origin (M1). */
+const ORIGIN = DEFAULT_DEV_CORS_ORIGIN;
 
 const SECRET = randomBytes(48).toString('base64');
 const USER_ID = randomUUID();
@@ -80,7 +83,7 @@ describe('Auth y configuración (sin BD)', () => {
       passwordHash: await (await import('bcryptjs')).default.hash('Clave-Aleatoria-123', 4),
     });
     const res = await request(app.getHttpServer())
-      .post('/api/v1/auth/login')
+      .post('/api/v1/auth/login').set('Origin', ORIGIN)
       .send({ email: 'ana@example.com', password: 'Clave-Aleatoria-123' })
       .expect(201);
     const [h, p] = (res.body.accessToken as string)

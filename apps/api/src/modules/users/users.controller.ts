@@ -13,7 +13,13 @@ import { AuthResult, UsersService } from './users.service';
 const invalidRefresh = () =>
   new UnauthorizedException({ code: 'INVALID_REFRESH_TOKEN', message: 'Invalid or expired session' });
 
+/**
+ * Todo el controlador exige `Origin` de CORS_ORIGINS (M1): login y registro también fijan la
+ * cookie del refresh, así que un formulario de otro sitio podría iniciar la sesión de la víctima
+ * en la cuenta del atacante (login CSRF).
+ */
 @ApiTags('users')
+@UseGuards(AllowedOriginGuard)
 @Controller('auth')
 export class UsersController {
   constructor(
@@ -34,7 +40,6 @@ export class UsersController {
   }
 
   /** Canjea el refresh de la cookie por un access token nuevo y un refresh nuevo (rotación). */
-  @UseGuards(AllowedOriginGuard)
   @HttpCode(200)
   @Post('refresh')
   async refresh(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
@@ -57,7 +62,6 @@ export class UsersController {
   }
 
   /** Revoca la sesión (familia entera del refresh) y borra la cookie. Idempotente. */
-  @UseGuards(AllowedOriginGuard)
   @HttpCode(204)
   @Post('logout')
   async logout(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
