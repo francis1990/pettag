@@ -7,8 +7,14 @@ export const ACCESS_TOKEN_TTL_SECONDS = 15 * 60;
 
 /** Refresh opaco: 32 bytes aleatorios (256 bits) en base64url; en BD solo su SHA-256. */
 export const REFRESH_TOKEN_BYTES = 32;
-/** Caducidad deslizante: cada rotación emite un refresh válido otros 14 días. */
-export const REFRESH_TTL_MS = 14 * 24 * 60 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+/** Caducidad deslizante (inactividad): cada rotación emite un refresh válido otros 14 días. */
+export const REFRESH_TTL_MS = 14 * DAY_MS;
+/**
+ * Caducidad absoluta de la familia (B1): ningún refresh de un login vive más de 30 días desde ese
+ * login, aunque se rote a diario. Después hay que volver a iniciar sesión.
+ */
+export const REFRESH_FAMILY_MAX_MS = 30 * DAY_MS;
 
 /**
  * Cookie del refresh. `__Secure-` obliga al navegador a exigir `Secure`; Path limitado a las

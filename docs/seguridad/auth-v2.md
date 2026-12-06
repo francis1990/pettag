@@ -9,7 +9,8 @@ Estado: implementado en la rama `fix/seguridad-lotes-4-5`. Decisiones del dueño
 | Contraseñas | Argon2id con `@node-rs/argon2`: m = 19 MiB, t = 2, p = 1. Los hashes bcrypt heredados se verifican y se rehashean a Argon2id en el siguiente login correcto (ver §4, regla S8). |
 | Access token | JWT HS256, 15 min, `iss=pettag-api`, `aud=pettag-web`, payload `{ sub, sid }` (sin email). La SPA lo guarda **solo en memoria**. |
 | Refresh token | Opaco, 32 bytes aleatorios (256 bits) en base64url (43 caracteres). En BD solo su SHA-256 en hex (`user_sessions.refreshTokenHash`, único). |
-| Cookie | `__Secure-pettag_rt`; `HttpOnly; Secure; SameSite=Strict; Path=/api/v1/auth`; `Expires` = 14 días, que se renuevan con cada rotación. |
+| Cookie | `__Secure-pettag_rt`; `HttpOnly; Secure; SameSite=Strict; Path=/api/v1/auth`; `Expires` = la caducidad del refresh (ver la fila siguiente). |
+| Caducidad del refresh | Deslizante de 14 días (inactividad) con **tope absoluto de 30 días desde el login** (B1): cada rotación emite un refresh que vence en `min(now + 14 d, inicio_de_familia + 30 d)`. El inicio de la familia es el `createdAt` de su primera fila (la que tiene `id = familyId`); no hay columna nueva. Pasados los 30 días, el refresh da 401 y hay que volver a entrar. |
 | Sesiones | Una fila de `user_sessions` por refresh emitido. Las de un mismo login comparten `familyId`. El `sid` del JWT es el `id` de la fila con la que se emitió. |
 | Guard | En una sola consulta (D7 a) comprueba que la sesión `sid` es de `sub`, no está revocada ni caducada, y que el usuario está `ACTIVE` y no borrado. |
 | Rotación | `POST /auth/refresh` crea la fila siguiente y reclama la actual con un `UPDATE … WHERE rotatedAt IS NULL AND revokedAt IS NULL`, todo en una transacción. |

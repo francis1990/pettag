@@ -206,6 +206,32 @@ d('Auth v2: sesiones y refresh rotatorio (PostgreSQL real)', () => {
     await refresh(randomBytes(32).toString('base64url')).expect(401);
   });
 
+  it('B1: la familia caduca a los 30 días del login aunque se rote (min(now+14 d, inicio+30 d))', async () => {
+    const DAY = 86_400_000;
+    const { access, rt } = await registerAndLogin();
+    const familyId = sid(access);
+    // El login fue hace 20 días (fecha controlada en la fila raíz): el refresh nuevo vence a los 30.
+    const start = new Date(Date.now() - 20 * DAY);
+    await prisma.userSession.update({ where: { id: familyId }, data: { createdAt: start } });
+    const r1 = await refresh(rt).expect(200);
+    const next = await prisma.userSession.findUnique({ where: { id: sid(r1.body.accessToken) } });
+    expect(next?.expiresAt.getTime()).toBe(start.getTime() + 30 * DAY);
+    const cookieExpires = Date.parse(refreshCookie(r1)!.attrs.expires as string);
+    expect(Math.abs(cookieExpires - (start.getTime() + 30 * DAY))).toBeLessThan(1000); // Expires va en segundos
+    // Un login reciente sigue con los 14 días deslizantes.
+    const fresh = await registerAndLogin();
+    const r2 = await refresh(fresh.rt).expect(200);
+    const days = (Date.parse(refreshCookie(r2)!.attrs.expires as string) - Date.now()) / DAY;
+    expect(days).toBeGreaterThan(13.9);
+    // Pasados los 30 días desde el login, el refresh vigente ya no rota (aunque su fila no venza aún).
+    await prisma.userSession.update({ where: { id: familyId }, data: { createdAt: new Date(Date.now() - 30 * DAY - 1000) } });
+    await prisma.userSession.update({ where: { id: next!.id }, data: { expiresAt: new Date(Date.now() + DAY) } });
+    const late = await refresh(refreshCookie(r1)!.value).expect(401);
+    expect(late.body.code).toBe('INVALID_REFRESH_TOKEN');
+    expect(refreshCookie(late)?.value).toBe(''); // cookie borrada
+    expect(await prisma.userSession.count({ where: { familyId } })).toBe(2); // no se creó otra fila
+  });
+
   it('refresh caducado → 401; usuario deshabilitado → 401 y familia revocada', async () => {
     const a = await registerAndLogin();
     await prisma.userSession.update({ where: { id: sid(a.access) }, data: { expiresAt: new Date(Date.now() - 1000) } });

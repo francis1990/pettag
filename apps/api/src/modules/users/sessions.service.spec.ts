@@ -19,12 +19,18 @@ function row(over: Record<string, unknown> = {}) {
   };
 }
 
-function setup(current: unknown, claimedCount = 1) {
+const DAY = 24 * 60 * 60 * 1000;
+
+/** `root`: la fila raíz de la familia (id = familyId) con su createdAt; null = no existe. */
+function setup(current: unknown, claimedCount = 1, root: { createdAt: Date } | null = { createdAt: new Date() }) {
   const create = jest.fn().mockResolvedValue({});
+  const findUnique = jest.fn(async (args: { where: { id?: string } }) =>
+    args.where.id !== undefined ? root : current,
+  );
   const updateMany = jest.fn().mockResolvedValue({ count: 0 });
   const txUpdateMany = jest.fn().mockResolvedValue({ count: claimedCount });
   const prisma = {
-    userSession: { findUnique: jest.fn().mockResolvedValue(current), create, updateMany },
+    userSession: { findUnique, create, updateMany },
     $transaction: (fn: (tx: unknown) => unknown) =>
       fn({ userSession: { create, updateMany: txUpdateMany } }),
   } as unknown as PrismaService;
@@ -82,5 +88,37 @@ describe('SessionsService.rotate', () => {
       await expect(service.rotate('rt')).resolves.toMatchObject({ ok: false, reason: 'inactive-user' });
       expect(updateMany).toHaveBeenCalled();
     }
+  });
+
+  describe('B1: caducidad absoluta de la familia (30 días desde el login)', () => {
+    const nextExpiresAt = (create: jest.Mock) =>
+      (create.mock.calls[0][0] as { data: { expiresAt: Date } }).data.expiresAt.getTime();
+
+    it('familia reciente: el refresh nuevo vence en 14 días (deslizante)', async () => {
+      const { service, create } = setup(row(), 1, { createdAt: new Date(Date.now() - DAY) });
+      const before = Date.now();
+      const r = await service.rotate('rt');
+      expect(r.ok).toBe(true);
+      expect(nextExpiresAt(create)).toBeGreaterThanOrEqual(before + 14 * DAY);
+      expect(nextExpiresAt(create)).toBeLessThanOrEqual(Date.now() + 14 * DAY);
+    });
+
+    it('familia de hace 20 días: el refresh nuevo vence al cumplir 30 días, no a los 14', async () => {
+      const start = new Date(Date.now() - 20 * DAY);
+      const { service, create } = setup(row(), 1, { createdAt: start });
+      const r = await service.rotate('rt');
+      expect(r.ok).toBe(true);
+      expect(nextExpiresAt(create)).toBe(start.getTime() + 30 * DAY);
+      if (r.ok) expect(r.session.refreshExpiresAt.getTime()).toBe(start.getTime() + 30 * DAY);
+    });
+
+    it('familia de más de 30 días o sin fila raíz → 401 expired, sin crear fila ni revocar', async () => {
+      for (const root of [{ createdAt: new Date(Date.now() - 30 * DAY - 1000) }, null]) {
+        const { service, create, updateMany } = setup(row(), 1, root);
+        await expect(service.rotate('rt')).resolves.toEqual({ ok: false, reason: 'expired', clearCookie: true });
+        expect(create).not.toHaveBeenCalled();
+        expect(updateMany).not.toHaveBeenCalled();
+      }
+    });
   });
 });

@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { PrismaService } from '../../shared/prisma/prisma.service';
-import { REFRESH_TOKEN_BYTES, REFRESH_TTL_MS } from './auth.constants';
+import { REFRESH_FAMILY_MAX_MS, REFRESH_TOKEN_BYTES, REFRESH_TTL_MS } from './auth.constants';
 
 export interface IssuedSession {
   accessToken: string;
@@ -46,6 +46,8 @@ function cleanUserAgent(ua: unknown): string | null {
  *   concurrentes solo una gana. Presentar después un refresh ya rotado o revocado se trata como
  *   robo y revoca toda la familia.
  * - Logout revoca la familia entera (todas las filas y, por tanto, todos sus `sid`).
+ * - Caducidad: 14 días de inactividad (deslizante) y 30 días como máximo desde el login (B1). El
+ *   inicio de la familia es el `createdAt` de su primera fila, cuyo `id` es el `familyId`.
  */
 @Injectable()
 export class SessionsService {
@@ -90,9 +92,19 @@ export class SessionsService {
       return { ok: false, reason: 'inactive-user', clearCookie: true };
     }
 
+    // B1: la fila raíz (id = familyId) marca el inicio de la familia. La limpieza nunca borra filas
+    // de una familia viva; si aun así faltara, se falla cerrado (hay que volver a entrar).
+    const root = await this.prisma.userSession.findUnique({
+      where: { id: current.familyId },
+      select: { createdAt: true },
+    });
+    if (!root) return { ok: false, reason: 'expired', clearCookie: true };
+    const familyDeadline = root.createdAt.getTime() + REFRESH_FAMILY_MAX_MS;
+    if (familyDeadline <= now.getTime()) return { ok: false, reason: 'expired', clearCookie: true };
+
     const nextId = randomUUID();
     const nextToken = this.newRefreshToken();
-    const nextExpiresAt = new Date(now.getTime() + REFRESH_TTL_MS);
+    const nextExpiresAt = new Date(Math.min(now.getTime() + REFRESH_TTL_MS, familyDeadline));
     try {
       await this.prisma.$transaction(async (tx) => {
         await tx.userSession.create({
