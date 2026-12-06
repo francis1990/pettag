@@ -10,6 +10,12 @@ import { clearRefreshCookie, readRefreshCookie, setRefreshCookie } from './refre
 import { SessionsService } from './sessions.service';
 import { AuthResult, UsersService } from './users.service';
 
+/**
+ * QA N-09: las respuestas de /auth llevan access token y Set-Cookie del refresh; ninguna caché
+ * (navegador ni proxy) debe guardarlas. Se fija al entrar al handler: también va en sus 401.
+ */
+const noStore = (res: Response) => res.setHeader('Cache-Control', 'no-store');
+
 const invalidRefresh = () =>
   new UnauthorizedException({ code: 'INVALID_REFRESH_TOKEN', message: 'Invalid or expired session' });
 
@@ -30,19 +36,23 @@ export class UsersController {
   @AuthThrottle('register')
   @Post('register')
   async register(@Body() dto: RegisterDto, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    noStore(res);
     return this.respond(await this.users.register(dto, req.headers['user-agent']), res);
   }
 
   @AuthThrottle('login')
   @Post('login')
   async login(@Body() dto: LoginDto, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    noStore(res);
     return this.respond(await this.users.login(dto, req.headers['user-agent']), res);
   }
 
   /** Canjea el refresh de la cookie por un access token nuevo y un refresh nuevo (rotación). */
+  @AuthThrottle('session')
   @HttpCode(200)
   @Post('refresh')
   async refresh(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    noStore(res);
     const token = readRefreshCookie(req.cookies);
     if (!token) {
       clearRefreshCookie(res);
@@ -62,9 +72,11 @@ export class UsersController {
   }
 
   /** Revoca la sesión (familia entera del refresh) y borra la cookie. Idempotente. */
+  @AuthThrottle('session')
   @HttpCode(204)
   @Post('logout')
   async logout(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    noStore(res);
     const token = readRefreshCookie(req.cookies);
     if (token) await this.sessions.revokeByRefreshToken(token);
     clearRefreshCookie(res);

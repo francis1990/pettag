@@ -15,6 +15,9 @@ import { PrismaService } from '../src/shared/prisma/prisma.service';
 process.env.THROTTLE_GLOBAL_LIMIT = '100000';
 process.env.THROTTLE_LOGIN_LIMIT = '100000';
 process.env.THROTTLE_REGISTER_LIMIT = '100000';
+process.env.THROTTLE_LOGIN_IP_LIMIT = '100000';
+process.env.THROTTLE_LOGIN_EMAIL_LIMIT = '100000';
+process.env.THROTTLE_SESSION_LIMIT = '100000';
 const ORIGIN = 'https://app.pettag.test';
 
 const enabled = process.env.E2E_DB === '1';
@@ -118,6 +121,7 @@ d('Auth v2: sesiones y refresh rotatorio (PostgreSQL real)', () => {
     const { access, rt } = await registerAndLogin();
     const r1 = await refresh(rt).expect(200);
     const c1 = refreshCookie(r1)!;
+    expect(r1.headers['cache-control']).toBe('no-store'); // QA N-09
     expect(c1.value).not.toBe(rt);
     expect(c1.attrs.samesite).toBe('Strict');
     expect(Object.keys(r1.body).sort()).toEqual(['accessToken', 'expiresIn', 'user']);

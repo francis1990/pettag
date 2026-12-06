@@ -17,7 +17,9 @@ Estado: implementado en la rama `fix/seguridad-lotes-4-5`. Decisiones del dueño
 | Concurrencia (B4 / QA N-06) | De dos refresh con el mismo token, gana uno. El perdedor recibe 401, **no revoca** la familia y no borra la cookie, tanto si pierde la carrera atómica como si llega después del commit del ganador, siempre que sea dentro de una **gracia de 15 s** desde `rotatedAt` y con el sucesor (`replacedById`) **sin usar** (ni rotado ni revocado). Cubre otra pestaña sin `navigator.locks`, una recarga con un refresh en vuelo o un reintento de red. |
 | Reutilización | Presentar un refresh ya rotado o revocado fuera de esa gracia, o cuando su sucesor ya se ha canjeado, revoca **toda la familia**: todos sus refresh y todos sus `sid`. Coste de la gracia: si un ladrón canjea el refresh antes que la víctima y esta lo presenta en menos de 15 s, no se revoca en ese momento; se revoca en el siguiente refresh de la víctima (fuera de la gracia o con el sucesor ya usado). |
 | Logout | Revoca la familia del refresh de la cookie y borra la cookie. Es idempotente. |
-| CSRF | `/auth/refresh` y `/auth/logout`: cookie `SameSite=Strict` más `Origin` obligatorio, que debe estar en `CORS_ORIGINS` (coincidencia exacta). |
+| CSRF (M1) | Todo `/auth/*` (registro, login, refresh y logout): cookie `SameSite=Strict` más `Origin` obligatorio, que debe estar en `CORS_ORIGINS` (coincidencia exacta). Además la API **solo acepta JSON**: no hay parser `urlencoded` ni `multipart`, y una petición con cuerpo y otro `Content-Type` da 415. Así un formulario de otro sitio no puede iniciar la sesión de la víctima en la cuenta del atacante (login CSRF). |
+| Caché (QA N-09) | Login, registro, refresh y logout responden con `Cache-Control: no-store`. |
+| Rate limit (B5 / QA N-09) | Ver §2 bis. |
 | Topología | Web y API en el mismo sitio (D6 a). Con dominios de sitios distintos, `SameSite=Strict` impediría el refresh. |
 | Perfil público | Al dar de alta una mascota se crea vacío e inactivo (`isActive=false`, sin copiar datos) y ya no se sincroniza al editar la mascota. |
 
@@ -38,11 +40,31 @@ La SPA (`apps/web/src/services/session.ts`):
 | `POST /auth/refresh` | no existía | 200 `{ user, accessToken, expiresIn }` + cookie nueva. 401 `INVALID_REFRESH_TOKEN` si falta la cookie o es desconocida, caducada, rotada o revocada (y la cookie se borra, salvo al perder la carrera). 403 `ORIGIN_NOT_ALLOWED` si el `Origin` falta o no está permitido. |
 | `POST /auth/logout` | no existía | 204 y cookie borrada (`Expires` en 1970), con cookie o sin ella. 403 `ORIGIN_NOT_ALLOWED` igual que refresh. |
 | Rutas con `Bearer` | JWT `{ sub }` | Exigen `{ sub, sid }`. Los tokens emitidos antes del despliegue (sin `sid`) dan **401**: los usuarios con sesión abierta tienen que volver a entrar. Un `sid` revocado (logout, reutilización o usuario deshabilitado) o caducado da 401 al instante. |
+| `POST /auth/register` y `/auth/login` (M1) | sin comprobación de `Origin` | 403 `ORIGIN_NOT_ALLOWED` si el `Origin` falta o no está en `CORS_ORIGINS`. |
+| Cualquier petición con cuerpo (M1) | `application/json` o `application/x-www-form-urlencoded` | Solo `application/json` (con o sin `charset`); otro tipo da **415** `UNSUPPORTED_MEDIA_TYPE` (antes `text/plain` daba 400). Límite del cuerpo: 100 kB, como antes. |
+| `/auth/*` (QA N-09) | sin `Cache-Control` | `Cache-Control: no-store`. |
+| Rate limit de login (B5) | 5/min por IP y 5/min por email | 5/min por email + IP, 30/min por IP y 30/hora por email (§2 bis). |
+| `/auth/refresh` y `/auth/logout` (QA N-09) | solo el global (120/min por IP) | además 60/min por IP entre los dos. |
 | Contraseña (registro y login) | ≤ 72 bytes UTF-8 | ≤ **256** bytes UTF-8; más da 400 `password must not exceed 256 bytes (UTF-8)`. |
 | `POST /pets` → `publicProfile` | copiaba nombre, especie y raza | `isActive: false` y todos los campos públicos en `null`. |
 | `PATCH /pets/:id` → `publicProfile` | se sincronizaba con la mascota | no cambia. |
 
-Los clientes que no sean la SPA (scripts, Postman) tienen que enviar `Origin` con un valor de `CORS_ORIGINS` para usar refresh y logout. Esto es intencionado.
+Los clientes que no sean la SPA (scripts, Postman) tienen que enviar `Origin` con un valor de `CORS_ORIGINS` para usar **cualquier** ruta de `/auth` (también registro y login, desde M1) y enviar los cuerpos como `application/json`. Esto es intencionado.
+
+## 2 bis. Rate limit de `/auth` (lote 4, revisado en B5 y QA N-09)
+
+Almacén en memoria (una sola instancia; con varias réplicas, Redis). La IP es `req.ip` (depende de `TRUST_PROXY`). Al superar un límite se responde 429 con `Retry-After` y el bloqueo dura lo mismo que la ventana.
+
+| Límite | Clave | Valor por defecto | Variable | Para qué |
+|---|---|---|---|---|
+| Global | IP | 120 / min | `THROTTLE_GLOBAL_LIMIT` | Toda la API. |
+| Login estricto | email normalizado + IP | **5 / min** | `THROTTLE_LOGIN_LIMIT` | Fuerza bruta contra una cuenta: el 6.º intento seguido desde la misma IP da 429, también con la contraseña buena. |
+| Login por IP | IP | **30 / min** | `THROTTLE_LOGIN_IP_LIMIT` | Relleno de credenciales desde una IP. Generoso para no bloquear a todos los usuarios de una misma NAT. |
+| Login por email | email normalizado (todas las IP) | **30 / hora** | `THROTTLE_LOGIN_EMAIL_LIMIT` | Fuerza bruta distribuida contra una cuenta. |
+| Registro | IP | 3 / hora | `THROTTLE_REGISTER_LIMIT` | Altas masivas. |
+| Refresh y logout | IP (un solo cubo para los dos) | **60 / min** | `THROTTLE_SESSION_LIMIT` | La SPA hace uno al cargar y otro cada ~15 min por pestaña. |
+
+Antes (lote 4) el login tenía 5/min por IP y 5/min por email **global**: cualquiera podía bloquear el login de una víctima conocida con 5 intentos por minuto desde cualquier IP (Security B5), y una NAT entera quedaba bloqueada tras 5 fallos (QA N-09). Ahora el bloqueo de 5/min solo afecta al par email + IP del atacante; para bloquear a la víctima desde todas partes hacen falta 31 intentos en una hora, y el bloqueo dura como mucho esa hora. Es el compromiso aceptado: sin él, la fuerza bruta distribuida no tendría tope por cuenta. Un retraso progresivo en lugar del 429 duro queda como mejora futura.
 
 ## 3. Despliegue de la migración `20261202120000_auth_v2_sessions_public_profile`
 
@@ -66,7 +88,7 @@ Probado: desde cero (`migrate deploy` en una BD vacía) y sobre una BD con el es
 
 ## 4. S8: longitud de la contraseña y bcrypt heredado
 
-- **Tope contra DoS:** 256 bytes UTF-8 en registro y login (`MAX_PASSWORD_BYTES`). Argon2id no trunca, así que cuenta la contraseña entera. El coste de Argon2id apenas depende de la longitud: el tope limita el cuerpo y el trabajo previo, y el número de intentos lo limita el rate limit del lote 4 (5/min por IP y por email). El tope deja sitio de sobra para frases de paso y gestores de contraseñas (≥ 64 caracteres aunque sean de 4 bytes).
+- **Tope contra DoS:** 256 bytes UTF-8 en registro y login (`MAX_PASSWORD_BYTES`). Argon2id no trunca, así que cuenta la contraseña entera. El coste de Argon2id apenas depende de la longitud: el tope limita el cuerpo y el trabajo previo, y el número de intentos lo limita el rate limit (§2 bis: 5/min por email + IP y 30/hora por email). El tope deja sitio de sobra para frases de paso y gestores de contraseñas (≥ 64 caracteres aunque sean de 4 bytes).
 - **Regla para bcrypt heredado:** se verifica como cuando se creó el hash. Se le pasa la contraseña completa a bcrypt, que solo mira los primeros 72 bytes, así que las cuentas creadas con más de 72 bytes antes del lote de seguridad 1–3 vuelven a entrar con su contraseña completa. El rehash a Argon2id **solo** se hace si la contraseña cabe en 72 bytes, porque entonces lo verificado es exactamente lo que se guarda. Con más de 72 bytes, bcrypt no ha comprobado el resto: rehashear fijaría como contraseña la variante tecleada en ese intento (un error después del byte 72 la cambiaría sin avisar). Por eso esas cuentas siguen en bcrypt, con la misma seguridad que ya tenían, hasta que exista el cambio o la recuperación de contraseña (pendiente).
 - **Tiempos:** un email inexistente se verifica contra un hash Argon2id ficticio con los mismos parámetros (≈ 22 ms), igual que un usuario Argon2id. Mientras queden hashes bcrypt, el login de esas cuentas tarda ≈ 350–380 ms y es distinguible por tiempo: es un residuo conocido que desaparece a medida que entran. El worker thread del lote 4 se mantiene **solo** para esa verificación bcrypt (bcryptjs es JS puro y bloquearía el bucle); se podrá retirar junto con `bcryptjs` cuando no quede ningún hash `$2`:
   ```sql

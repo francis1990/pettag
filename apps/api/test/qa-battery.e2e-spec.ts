@@ -22,6 +22,9 @@ const ORIGIN = DEFAULT_DEV_CORS_ORIGIN;
 process.env.THROTTLE_GLOBAL_LIMIT = '100000';
 process.env.THROTTLE_LOGIN_LIMIT = '100000';
 process.env.THROTTLE_REGISTER_LIMIT = '100000';
+process.env.THROTTLE_LOGIN_IP_LIMIT = '100000';
+process.env.THROTTLE_LOGIN_EMAIL_LIMIT = '100000';
+process.env.THROTTLE_SESSION_LIMIT = '100000';
 
 const enabled = process.env.E2E_DB === '1';
 const d = enabled ? describe : describe.skip;

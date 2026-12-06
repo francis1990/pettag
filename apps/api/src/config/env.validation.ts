@@ -55,7 +55,10 @@ export function parseLimit(value: unknown): number | undefined | null {
 export const THROTTLE_ENV_VARS = [
   'THROTTLE_GLOBAL_LIMIT',
   'THROTTLE_LOGIN_LIMIT',
+  'THROTTLE_LOGIN_IP_LIMIT',
+  'THROTTLE_LOGIN_EMAIL_LIMIT',
   'THROTTLE_REGISTER_LIMIT',
+  'THROTTLE_SESSION_LIMIT',
 ] as const;
 
 /** Origen por defecto fuera de producción (servidor de desarrollo de Vite). */

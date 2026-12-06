@@ -89,6 +89,16 @@ describe('validateEnv: TRUST_PROXY y límites del throttler', () => {
       expect(() => validateEnv({ ...valid, THROTTLE_GLOBAL_LIMIT: v })).toThrow(/THROTTLE_GLOBAL_LIMIT/);
     }
   });
+
+  it('B5 / N-09: valida también THROTTLE_LOGIN_IP_LIMIT, THROTTLE_LOGIN_EMAIL_LIMIT y THROTTLE_SESSION_LIMIT', () => {
+    const names = ['THROTTLE_LOGIN_IP_LIMIT', 'THROTTLE_LOGIN_EMAIL_LIMIT', 'THROTTLE_SESSION_LIMIT'];
+    for (const name of names) {
+      expect(() => validateEnv({ ...valid, [name]: '40' })).not.toThrow();
+      for (const v of ['0', 'abc', '100001']) {
+        expect(() => validateEnv({ ...valid, [name]: v })).toThrow(new RegExp(name));
+      }
+    }
+  });
 });
 
 describe('validateEnv: endurecimiento (Security N-A)', () => {

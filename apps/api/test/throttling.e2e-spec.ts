@@ -1,4 +1,5 @@
-// Lote 4: rate limit, trust proxy, igualación de tiempos de login y /health bajo carga.
+// Lote 4 (revisado en B5 / QA N-09): rate limit, trust proxy, igualación de tiempos de login,
+// /health bajo carga, límite de refresh/logout y Cache-Control.
 // Supertest SIN base de datos (Prisma simulado). Secretos ficticios de esta ejecución.
 import { Global, INestApplication, Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
@@ -13,7 +14,7 @@ import { APP_FILTER, APP_GUARD } from '@nestjs/core';
 import { ThrottlerModule } from '@nestjs/throttler';
 import { AllExceptionsFilter } from '../src/common/filters/all-exceptions.filter';
 import { AppThrottlerGuard } from '../src/common/throttling/app-throttler.guard';
-import { buildThrottlerOptions } from '../src/common/throttling/throttler.config';
+import { buildThrottlerOptions, DEFAULT_LIMITS, ThrottleLimits } from '../src/common/throttling/throttler.config';
 import { DEFAULT_DEV_CORS_ORIGIN, validateEnv } from '../src/config/env.validation';
 import { PasswordHasher } from '../src/common/crypto/password-hasher';
 import { UsersModule } from '../src/modules/users/users.module';
@@ -45,7 +46,7 @@ const fakePrisma = {
 @Module({ providers: [{ provide: PrismaService, useValue: fakePrisma }], exports: [PrismaService] })
 class FakePrismaModule {}
 
-async function createApp(trustProxy?: string, limits = { global: 120, login: 5, register: 3 }) {
+async function createApp(trustProxy?: string, limits: ThrottleLimits = { ...DEFAULT_LIMITS }) {
   process.env.JWT_SECRET = randomBytes(48).toString('base64');
   process.env.DATABASE_URL = 'postgresql://u:aleatoria-9f3k@127.0.0.1:1/db';
   if (trustProxy === undefined) delete process.env.TRUST_PROXY;
@@ -107,11 +108,11 @@ describe('Rate limit de /auth/login (sin BD)', () => {
     });
   });
 
-  it('el límite por IP también frena emails distintos', async () => {
-    for (let i = 0; i < 5; i++) {
+  it('B5: el límite por IP es generoso (30/min, NAT) pero también frena emails distintos', async () => {
+    for (let i = 0; i < DEFAULT_LIMITS.loginIp; i++) {
       await login(app, { email: `otro${i}@example.test`, password: 'Incorrecta-123456' }).expect(401);
     }
-    await login(app, { email: 'otro9@example.test', password: 'Incorrecta-123456' }).expect(429);
+    await login(app, { email: 'otro-mas@example.test', password: 'Incorrecta-123456' }).expect(429);
   });
 
   it('un 429 no cubre rutas ajenas a /auth (health sigue respondiendo)', async () => {
@@ -133,29 +134,43 @@ describe('Rate limit de /auth/login (sin BD)', () => {
   });
 });
 
-describe('Límite por email normalizado (con TRUST_PROXY=1)', () => {
+describe('B5: email + IP y tope global por email (con TRUST_PROXY=1)', () => {
   let app: INestApplication<App>;
   beforeEach(async () => (app = await createApp('1')));
   afterEach(async () => app.close());
 
-  it('IPs distintas, mismo email con mayúsculas → el 6.º da 429', async () => {
+  it('el límite estricto es por email + IP: desde otra IP la víctima sigue entrando', async () => {
+    for (let i = 0; i < DEFAULT_LIMITS.login; i++) {
+      await login(app, { email: USER.email, password: 'Incorrecta-123456' }, '203.0.113.66').expect(401);
+    }
+    // El atacante (203.0.113.66) queda bloqueado para ese email, también con la contraseña buena...
+    await login(app, { email: USER.email, password: PASSWORD }, '203.0.113.66').expect(429);
+    // ...pero la víctima, desde su IP, entra (antes de B5, el 429 era para todas las IP).
+    await login(app, { email: USER.email, password: PASSWORD }, '198.51.100.20').expect(201);
+    // Y el mismo atacante puede seguir con otros emails (lo frena el límite por IP, más alto).
+    await login(app, { email: 'otra@example.test', password: 'x' }, '203.0.113.66').expect(401);
+  });
+
+  it('tope global por email: 30 por hora desde IPs distintas (email normalizado); el 31.º da 429', async () => {
     const variants = ['ana@example.test', 'ANA@example.test', 'Ana@Example.test', 'ana@EXAMPLE.test', 'AnA@example.test'];
-    for (const [i, email] of variants.entries()) {
-      await login(app, { email, password: 'Incorrecta-123456' }, `203.0.113.${i + 1}`).expect(401);
+    for (let i = 0; i < DEFAULT_LIMITS.loginEmail; i++) {
+      await login(app, { email: variants[i % variants.length], password: 'Incorrecta-123456' }, `203.0.113.${i + 1}`).expect(401);
     }
     const res = await login(app, { email: 'ana@example.test', password: 'Incorrecta-123456' }, '203.0.113.99');
     expect(res.status).toBe(429);
-    expect(Number(res.headers['retry-after'])).toBeGreaterThan(0);
+    const retry = Number(res.headers['retry-after']);
+    expect(retry).toBeGreaterThan(60); // ventana de una hora
+    expect(retry).toBeLessThanOrEqual(3600);
     // otro email desde otra IP sigue pasando
     await login(app, { email: 'distinto@example.test', password: 'x' }, '203.0.113.100').expect(401);
   });
 
   it('con TRUST_PROXY=1 la IP del cliente sale de X-Forwarded-For (no cuenta al proxy)', async () => {
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < DEFAULT_LIMITS.loginIp; i++) {
       await login(app, { email: `u${i}@example.test`, password: 'x' }, '198.51.100.7').expect(401);
     }
-    await login(app, { email: 'u9@example.test', password: 'x' }, '198.51.100.7').expect(429);
-    await login(app, { email: 'u9@example.test', password: 'x' }, '198.51.100.8').expect(401);
+    await login(app, { email: 'u-mas@example.test', password: 'x' }, '198.51.100.7').expect(429);
+    await login(app, { email: 'u-mas@example.test', password: 'x' }, '198.51.100.8').expect(401);
   });
 });
 
@@ -163,19 +178,52 @@ describe('TRUST_PROXY desactivado por defecto', () => {
   it('X-Forwarded-For no sirve para evadir el límite', async () => {
     const app = await createApp();
     try {
-      for (let i = 0; i < 5; i++) {
+      for (let i = 0; i < DEFAULT_LIMITS.loginIp; i++) {
         await login(app, { email: `u${i}@example.test`, password: 'x' }, `192.0.2.${i + 1}`).expect(401);
       }
-      await login(app, { email: 'u9@example.test', password: 'x' }, '192.0.2.200').expect(429);
+      await login(app, { email: 'u-mas@example.test', password: 'x' }, '192.0.2.200').expect(429);
     } finally {
       await app.close();
     }
   });
 });
 
+describe('QA N-09: límite de refresh/logout y Cache-Control: no-store', () => {
+  let app: INestApplication<App>;
+  beforeEach(async () => (app = await createApp()));
+  afterEach(async () => app.close());
+  const post = (path: string) => request(app.getHttpServer()).post(`/api/v1/auth/${path}`).set('Origin', ORIGIN);
+
+  it('refresh y logout comparten un límite propio de 60 por IP y minuto', async () => {
+    for (let i = 0; i < DEFAULT_LIMITS.session; i++) {
+      await post(i % 2 ? 'logout' : 'refresh').expect(i % 2 ? 204 : 401);
+    }
+    const res = await post('refresh');
+    expect(res.status).toBe(429);
+    expect(Number(res.headers['retry-after'])).toBeGreaterThan(0);
+    await post('logout').expect(429);
+    // El resto de la API no se ve afectado.
+    await request(app.getHttpServer()).get('/api/v1/health').expect(200);
+  });
+
+  it('login, registro, refresh y logout responden con Cache-Control: no-store', async () => {
+    const reg = await post('register').send({ email: `n-${randomBytes(4).toString('hex')}@example.test`, password: PASSWORD });
+    expect(reg.status).toBe(201);
+    const ok = await post('login').send({ email: USER.email, password: PASSWORD });
+    expect(ok.status).toBe(201);
+    const bad = await post('login').send({ email: USER.email, password: 'Incorrecta-123456' });
+    expect(bad.status).toBe(401);
+    const refresh = await post('refresh');
+    expect(refresh.status).toBe(401);
+    const out = await post('logout');
+    expect(out.status).toBe(204);
+    for (const res of [reg, ok, bad, refresh, out]) expect(res.headers['cache-control']).toBe('no-store');
+  });
+});
+
 describe('Igualación de tiempos de login (QA F-06)', () => {
   it('usuario inexistente vs. contraseña errónea: medianas dentro de ±20 %', async () => {
-    const app = await createApp(undefined, { global: 1000, login: 1000, register: 1000 });
+    const app = await createApp(undefined, { ...DEFAULT_LIMITS, global: 1000, login: 1000, loginIp: 1000, loginEmail: 1000 });
     try {
       const time = async (email: string) => {
         const t = process.hrtime.bigint();
@@ -202,7 +250,7 @@ describe('Igualación de tiempos de login (QA F-06)', () => {
 });
 
 describe('/health bajo carga de /auth/login', () => {
-  async function floodAndMeasure(limits: { global: number; login: number; register: number }) {
+  async function floodAndMeasure(limits: ThrottleLimits) {
     const app = await createApp(undefined, limits);
     try {
       await app.listen(0, '127.0.0.1'); // un único servidor: supertest abriría 51 listeners efímeros
@@ -228,14 +276,21 @@ describe('/health bajo carga de /auth/login', () => {
   }
 
   it('50 logins concurrentes (límites reales) no impiden que /health responda en < 1 s', async () => {
-    const { ms, count } = await floodAndMeasure({ global: 120, login: 5, register: 3 });
+    const { ms, count } = await floodAndMeasure({ ...DEFAULT_LIMITS });
     expect(ms).toBeLessThan(1000);
-    expect(count(401)).toBe(5);
-    expect(count(429)).toBe(45);
+    // 50 emails distintos desde una IP: pasan los 30 del límite por IP (B5) y el resto da 429.
+    expect(count(401)).toBe(DEFAULT_LIMITS.loginIp);
+    expect(count(429)).toBe(50 - DEFAULT_LIMITS.loginIp);
   }, 60_000);
 
   it('aun sin límite de login, las 50 verificaciones Argon2id reales no bloquean /health (threadpool nativo)', async () => {
-    const { ms, count } = await floodAndMeasure({ global: 100_000, login: 100_000, register: 3 });
+    const { ms, count } = await floodAndMeasure({
+      ...DEFAULT_LIMITS,
+      global: 100_000,
+      login: 100_000,
+      loginIp: 100_000,
+      loginEmail: 100_000,
+    });
     expect(ms).toBeLessThan(1000);
     expect(count(401)).toBe(50);
   }, 120_000);
