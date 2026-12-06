@@ -1,9 +1,15 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import { useRouter } from 'vue-router'
-import { api, setAccessToken } from '../services/api'
+import { useRoute, useRouter } from 'vue-router'
+import { api } from '../services/api'
 
 const router = useRouter()
+const route = useRoute()
+
+/** Solo rutas internas ("/algo", no "//host" ni URL absolutas): evita redirecciones abiertas. */
+function safeRedirect(value: unknown): string {
+  return typeof value === 'string' && /^\/(?![/\\])/.test(value) ? value : '/pets'
+}
 const email = ref('')
 const password = ref('')
 const error = ref('')
@@ -11,9 +17,8 @@ const error = ref('')
 async function submit() {
   error.value = ''
   try {
-    const result = await api.login(email.value, password.value)
-    setAccessToken(result.accessToken)
-    await router.push('/pets')
+    await api.login(email.value, password.value)
+    await router.push(safeRedirect(route.query.redirect))
   } catch (caught) {
     error.value = caught instanceof Error ? caught.message : 'Unable to sign in'
   }

@@ -30,6 +30,9 @@ jobs:
       - name: Build Web
         run: npm --prefix apps/web run build
 
+      - name: Test Web
+        run: npm --prefix apps/web run test
+
       - name: Lint API
         run: npm --prefix apps/api run lint
 

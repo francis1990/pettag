@@ -1,35 +1,11 @@
-const API_URL = import.meta.env.VITE_API_URL ?? 'http://localhost:3000/api/v1';
+import { Session, type AuthResponse } from './session'
 
-export function getAccessToken() {
-  return localStorage.getItem('pettag_access_token');
-}
+export { ApiError } from './session'
 
-export function setAccessToken(token: string) {
-  localStorage.setItem('pettag_access_token', token);
-}
+const API_URL = import.meta.env.VITE_API_URL ?? 'http://localhost:3000/api/v1'
 
-export function clearAccessToken() {
-  localStorage.removeItem('pettag_access_token');
-}
-
-async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
-  const token = getAccessToken();
-  const headers = new Headers(options.headers);
-  if (options.body) headers.set('Content-Type', 'application/json');
-  if (token) headers.set('Authorization', `Bearer ${token}`);
-
-  const response = await fetch(`${API_URL}${path}`, { ...options, headers });
-  const body = await response.json().catch(() => null);
-  if (!response.ok) {
-    throw new Error(body?.message ?? 'Request failed');
-  }
-  return body as T;
-}
-
-export interface LoginResponse {
-  user: { id: string; email: string; status: string };
-  accessToken: string;
-}
+/** Sesión única de la SPA: el access token vive solo en memoria (Auth v2). */
+export const session = new Session({ apiUrl: API_URL })
 
 export interface Pet {
   id: string;
@@ -45,22 +21,24 @@ export interface Pet {
   description?: string | null;
 }
 
+async function authenticate(path: '/auth/login' | '/auth/register', email: string, password: string) {
+  const result = await session.request<AuthResponse>(path, {
+    method: 'POST',
+    body: JSON.stringify({ email, password }),
+  })
+  session.accept(result)
+  return result
+}
+
 export const api = {
-  register: (email: string, password: string) =>
-    request<LoginResponse>('/auth/register', {
-      method: 'POST',
-      body: JSON.stringify({ email, password }),
-    }),
-  login: (email: string, password: string) =>
-    request<LoginResponse>('/auth/login', {
-      method: 'POST',
-      body: JSON.stringify({ email, password }),
-    }),
-  me: () => request<{ id: string; email: string; status: string }>('/users/me'),
-  listPets: () => request<Pet[]>('/pets'),
+  register: (email: string, password: string) => authenticate('/auth/register', email, password),
+  login: (email: string, password: string) => authenticate('/auth/login', email, password),
+  logout: () => session.logout(),
+  me: () => session.request<{ id: string; email: string; status: string }>('/users/me'),
+  listPets: () => session.request<Pet[]>('/pets'),
   createPet: (pet: Partial<Pet>) =>
-    request<Pet>('/pets', {
+    session.request<Pet>('/pets', {
       method: 'POST',
       body: JSON.stringify(pet),
     }),
-};
+}
