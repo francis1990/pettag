@@ -4,6 +4,7 @@
 // access token. Playwright no está instalado en el proyecto; la prueba en navegador queda pendiente.
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import { authGuard } from '../src/router/guard.ts';
 import { ApiError, REFRESH_LOCK_NAME, Session } from '../src/services/session.ts';
 
 const API = 'https://app.pettag.test/api/v1';
@@ -267,5 +268,45 @@ describe('Session (SPA, Auth v2)', () => {
     const { session, server } = await loggedIn();
     server.setNetworkDown(true);
     assert.equal(await session.refresh(), false);
+  });
+
+  it('QA N-05: tras recargar (restore), revocar la familia y caducar el access, «Agregar» lleva a /login?redirect=/pets', async () => {
+    const server = fakeApi();
+    // 1) Login en una pestaña.
+    const { session: first } = await loggedIn(server);
+    assert.equal(first.isAuthenticated, true);
+    // 2) Recarga: sesión nueva en memoria que se recupera con la cookie (guard de /pets).
+    const tab = new Session({ apiUrl: API, fetch: server.fetchFn });
+    const pets = { fullPath: '/pets', meta: { requiresAuth: true } };
+    assert.equal(await authGuard(tab, pets), undefined);
+    assert.equal(tab.isAuthenticated, true);
+    // 3) La familia se revoca (logout en otra pestaña) y 4) el access token caduca.
+    server.revokeAll();
+    server.expireAccess();
+    // 5) «Agregar»: POST /pets → 401 → refresh 401 → onExpired, que en la SPA hace
+    //    router.replace('/login?redirect=/pets'); el guard decide esa navegación.
+    const navigations: unknown[] = [];
+    tab.onExpired(() => navigations.push('expired'));
+    await assert.rejects(
+      tab.request('/pets', { method: 'POST', body: JSON.stringify({ name: 'Rex', species: 'dog' }) }),
+      (e: unknown) => e instanceof ApiError && e.status === 401,
+    );
+    assert.deepEqual(navigations, ['expired']);
+    const login = { fullPath: '/login?redirect=/pets', meta: { guestOnly: true } };
+    // Antes del arreglo restore() seguía dando true y el guard rebotaba a /pets.
+    assert.equal(await authGuard(tab, login), undefined);
+    assert.equal(await tab.restore(), false);
+    // Y si se vuelve a pedir /pets, el guard lleva a /login con el redirect.
+    assert.deepEqual(await authGuard(tab, pets), { path: '/login', query: { redirect: '/pets' } });
+  });
+
+  it('QA N-05: tras un refresh fallido fuera de request(), restore() tampoco devuelve una sesión antigua', async () => {
+    const server = fakeApi();
+    const tab = new Session({ apiUrl: API, fetch: server.fetchFn });
+    await loggedIn(server);
+    assert.equal(await tab.restore(), true);
+    server.revokeAll();
+    assert.equal(await tab.refresh(), false);
+    assert.equal(await tab.restore(), false);
   });
 });

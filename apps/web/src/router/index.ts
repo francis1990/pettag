@@ -3,6 +3,7 @@ import LoginView from '../views/LoginView.vue'
 import RegisterView from '../views/RegisterView.vue'
 import PetsView from '../views/PetsView.vue'
 import { session } from '../services/api'
+import { authGuard } from './guard'
 
 const router = createRouter({
   history: createWebHistory(),
@@ -18,17 +19,8 @@ const router = createRouter({
   ],
 })
 
-// Al cargar la SPA no hay token en memoria: se intenta un refresco silencioso con la cookie
-// (una vez por carga). Sin sesión válida, las rutas privadas llevan a /login.
-router.beforeEach(async (to) => {
-  const authenticated = await session.restore()
-  if (to.meta.requiresAuth && !authenticated) {
-    return { path: '/login', query: { redirect: to.fullPath } }
-  }
-  if (to.meta.guestOnly && authenticated) {
-    return '/pets'
-  }
-})
+// Refresco silencioso al cargar y redirecciones según la sesión (ver guard.ts).
+router.beforeEach((to) => authGuard(session, to))
 
 // Si la sesión caduca y no se puede renovar (refresh revocado o caducado), se vuelve a /login.
 session.onExpired(() => {

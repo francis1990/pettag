@@ -6,8 +6,8 @@
 // - Refresco silencioso al cargar (restore) y ante un 401 (request reintenta una vez).
 // - Los refresh se serializan: dentro de la pestaña con una sola promesa en curso y entre pestañas
 //   con navigator.locks. Así dos pestañas no presentan a la vez el mismo refresh (el servidor
-//   rechazaría a la perdedora y, si llegara tarde, lo trataría como reutilización y revocaría la
-//   familia).
+//   rechazaría a la perdedora con 401; pasados 15 s, o si el sucesor ya se usó, lo trataría como
+//   reutilización y revocaría la familia).
 // - Si el refresh falla, se limpia la sesión y se avisa (onExpired), que lleva a /login.
 //
 // Sin dependencias de Vue ni de Vite para poder probarlo con `node --test`.
@@ -95,14 +95,21 @@ export class Session {
     this.user = auth.user;
   }
 
+  /**
+   * Borra la sesión en memoria. También fija el resultado de restore() a «sin sesión» (QA N-05):
+   * si no, una pestaña que se recuperó con restore() seguiría devolviendo true después de que
+   * su refresh dejara de valer, y el guard rebotaría de /login a /pets.
+   */
   clear(): void {
     this.accessToken = null;
     this.user = null;
+    this.restored = Promise.resolve(false);
   }
 
   /**
    * Refresco silencioso al cargar la SPA: una sola vez por carga. Devuelve si hay sesión.
-   * Un fallo aquí no avisa a onExpired (simplemente no había sesión).
+   * Un fallo aquí no avisa a onExpired (simplemente no había sesión). Tras clear() (logout,
+   * sesión caducada o revocada) devuelve false sin volver a llamar a la API.
    */
   restore(): Promise<boolean> {
     if (this.accessToken) return Promise.resolve(true);
@@ -150,7 +157,6 @@ export class Session {
       // Sin red la cookie sigue ahí, pero en memoria la sesión se cierra igual.
     } finally {
       this.clear();
-      this.restored = Promise.resolve(false);
     }
   }
 
