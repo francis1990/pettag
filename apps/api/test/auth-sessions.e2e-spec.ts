@@ -8,7 +8,6 @@ import request from 'supertest';
 import { App } from 'supertest/types';
 import { AppModule } from '../src/app.module';
 import { APP_OPTIONS, configureApp } from '../src/app.setup';
-import { PasswordHasher } from '../src/common/crypto/password-hasher';
 import { REFRESH_COOKIE_NAME } from '../src/modules/users/auth.constants';
 import { PrismaService } from '../src/shared/prisma/prisma.service';
 
@@ -46,7 +45,6 @@ function refreshCookie(res: request.Response): ParsedCookie | undefined {
 d('Auth v2: sesiones y refresh rotatorio (PostgreSQL real)', () => {
   let app: INestApplication<App>;
   let prisma: PrismaService;
-  const hasher = new PasswordHasher();
   const api = () => request(app.getHttpServer());
   const newEmail = () => `s-${randomBytes(6).toString('hex')}@example.test`;
   const newPassword = () => `Aa1-${randomBytes(9).toString('hex')}`;
@@ -85,7 +83,6 @@ d('Auth v2: sesiones y refresh rotatorio (PostgreSQL real)', () => {
 
   afterAll(async () => {
     await app?.close();
-    await hasher.onModuleDestroy();
     delete process.env.CORS_ORIGINS;
   });
 
@@ -293,44 +290,16 @@ d('Auth v2: sesiones y refresh rotatorio (PostgreSQL real)', () => {
     expect(row?.revokedAt).not.toBeNull();
   });
 
-  it('un usuario con hash bcrypt heredado entra y queda con $argon2id$', async () => {
+  it('bcrypt retirado: una cuenta con hash $2b$ no entra (401, sin 5xx) y el hash no cambia', async () => {
     const email = newEmail();
-    const password = newPassword();
-    await prisma.user.create({
-      data: { email, passwordHash: await hasher.legacyBcryptHash(password, 10), status: 'ACTIVE' },
-    });
-    await api().post('/api/v1/auth/login').set('Origin', ORIGIN).send({ email, password: 'Incorrecta-123456' }).expect(401);
-    expect((await prisma.user.findUnique({ where: { email } }))?.passwordHash).toMatch(/^\$2[aby]\$/);
-    const res = await api().post('/api/v1/auth/login').set('Origin', ORIGIN).send({ email, password }).expect(201);
-    await me(res.body.accessToken).expect(200);
-    const after = (await prisma.user.findUnique({ where: { email } }))!.passwordHash;
-    expect(after).toMatch(/^\$argon2id\$v=19\$m=19456,t=2,p=1\$/);
-    await api().post('/api/v1/auth/login').set('Origin', ORIGIN).send({ email, password }).expect(201);
-    await api().post('/api/v1/auth/login').set('Origin', ORIGIN).send({ email, password: 'Incorrecta-123456' }).expect(401);
-  });
-
-  it('S8: cuenta bcrypt creada con más de 72 bytes entra con la contraseña completa y NO se rehashea', async () => {
-    const email = newEmail();
-    const password = `Aa1-${'ñ'.repeat(40)}`; // 84 bytes: bcrypt solo usó los primeros 72
-    const legacy = await hasher.legacyBcryptHash(password, 10);
+    // bcrypt de 'Clave-Heredada-123' (coste 10), generado una vez con bcryptjs antes de retirarlo.
+    const legacy = '$2b$10$0IO.FcwbSE8x/ufCQCFMcuEnICL/xLS8uqIkMaIe2ovoLUOgM2n8S';
     await prisma.user.create({ data: { email, passwordHash: legacy, status: 'ACTIVE' } });
-    const res = await api().post('/api/v1/auth/login').set('Origin', ORIGIN).send({ email, password }).expect(201);
-    await me(res.body.accessToken).expect(200);
-    // Sigue en bcrypt: rehashear fijaría la variante tecleada después del byte 72.
+    for (const password of ['Clave-Heredada-123', 'Incorrecta-123456']) {
+      const res = await api().post('/api/v1/auth/login').set('Origin', ORIGIN).send({ email, password }).expect(401);
+      expect(res.body.code).toBe('INVALID_CREDENTIALS');
+    }
     expect((await prisma.user.findUnique({ where: { email } }))!.passwordHash).toBe(legacy);
-    await api().post('/api/v1/auth/login').set('Origin', ORIGIN).send({ email, password: 'Incorrecta-123456' }).expect(401);
-  });
-
-  it('B3: con los 72 primeros bytes de una contraseña bcrypt más larga entra, pero no se rehashea', async () => {
-    const email = newEmail();
-    const password = `Aa1-${'x'.repeat(96)}`; // 100 bytes
-    const legacy = await hasher.legacyBcryptHash(password, 10);
-    await prisma.user.create({ data: { email, passwordHash: legacy, status: 'ACTIVE' } });
-    const prefix = password.slice(0, 72);
-    await api().post('/api/v1/auth/login').set('Origin', ORIGIN).send({ email, password: prefix }).expect(201);
-    expect((await prisma.user.findUnique({ where: { email } }))!.passwordHash).toBe(legacy);
-    // La contraseña completa (la del gestor del usuario) sigue entrando.
-    await api().post('/api/v1/auth/login').set('Origin', ORIGIN).send({ email, password }).expect(201);
   });
 
   it('access token de otro usuario con sid ajeno → 401 (sid y sub deben casar)', async () => {

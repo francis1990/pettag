@@ -6,7 +6,7 @@ Estado: implementado en la rama `fix/seguridad-lotes-4-5`. Decisiones del dueño
 
 | Pieza | Decisión |
 |---|---|
-| Contraseñas | Argon2id con `@node-rs/argon2`: m = 19 MiB, t = 2, p = 1. Los hashes bcrypt heredados se verifican y se rehashean a Argon2id en el siguiente login correcto (ver §4, regla S8). |
+| Contraseñas | Argon2id con `@node-rs/argon2`: m = 19 MiB, t = 2, p = 1. **Sin bcrypt:** el proyecto no se ha publicado y no hay cuentas heredadas, así que se retiró `bcryptjs`, la verificación y el rehash heredados y el worker thread del lote 4 (ver §4). |
 | Access token | JWT HS256, 15 min, `iss=pettag-api`, `aud=pettag-web`, payload `{ sub, sid }` (sin email). La SPA lo guarda **solo en memoria**. |
 | Refresh token | Opaco, 32 bytes aleatorios (256 bits) en base64url (43 caracteres). En BD solo su SHA-256 en hex (`user_sessions.refreshTokenHash`, único). |
 | Cookie | `__Secure-pettag_rt`; `HttpOnly; Secure; SameSite=Strict; Path=/api/v1/auth`; `Expires` = la caducidad del refresh (ver la fila siguiente). |
@@ -36,7 +36,7 @@ La SPA (`apps/web/src/services/session.ts`):
 | Endpoint | Antes (lotes 1–4) | Ahora |
 |---|---|---|
 | `POST /auth/register` 201 | `{ user, accessToken }` | `{ user, accessToken, expiresIn: 900 }` + `Set-Cookie` del refresh. El refresh nunca va en el cuerpo. |
-| `POST /auth/login` 201 | `{ user, accessToken }` | Igual que el registro. Un hash bcrypt pasa a `$argon2id$` (salvo la excepción S8 de §4). |
+| `POST /auth/login` 201 | `{ user, accessToken }` | Igual que el registro. Un hash que no sea Argon2id (por ejemplo, un `$2b$` de bcrypt) da 401 `INVALID_CREDENTIALS`, como una contraseña incorrecta. |
 | `POST /auth/refresh` | no existía | 200 `{ user, accessToken, expiresIn }` + cookie nueva. 401 `INVALID_REFRESH_TOKEN` si falta la cookie o es desconocida, caducada, rotada o revocada (y la cookie se borra, salvo al perder la carrera). 403 `ORIGIN_NOT_ALLOWED` si el `Origin` falta o no está permitido. |
 | `POST /auth/logout` | no existía | 204 y cookie borrada (`Expires` en 1970), con cookie o sin ella. 403 `ORIGIN_NOT_ALLOWED` igual que refresh. |
 | Rutas con `Bearer` | JWT `{ sub }` | Exigen `{ sub, sid }`. Los tokens emitidos antes del despliegue (sin `sid`) dan **401**: los usuarios con sesión abierta tienen que volver a entrar. Un `sid` revocado (logout, reutilización o usuario deshabilitado) o caducado da 401 al instante. |
@@ -82,18 +82,21 @@ Antes (lote 4) el login tenía 5/min por IP y 5/min por email **global**: cualqu
 6. Nginx (lote 7) debe servir la web y `/api/v1` en el mismo sitio y sobre HTTPS: la cookie es `Secure` y `__Secure-`.
 7. Mide la latencia de Argon2id en el servidor real (§5). Si `UV_THREADPOOL_SIZE` sigue en 4, como mucho habrá 4 hashes simultáneos (≈ 76 MiB).
 
-Efecto en los usuarios: todos tienen que volver a iniciar sesión una vez, porque los JWT sin `sid` dejan de valer. Los hashes bcrypt se convierten solos al entrar.
+Efecto en los usuarios: todos tienen que volver a iniciar sesión una vez, porque los JWT sin `sid` dejan de valer. La migración no toca las contraseñas ni necesita bcrypt; pero esta versión ya no verifica hashes bcrypt, así que, si en la BD hubiera alguno, esa cuenta no podría entrar hasta que exista la recuperación de contraseña. Antes de desplegar sobre una BD con datos, comprueba que no queda ninguno:
 
-Probado: desde cero (`migrate deploy` en una BD vacía) y sobre una BD con el esquema anterior y datos (usuarios con hash bcrypt, mascotas, perfiles públicos con nombre, una sesión activa y otra revocada). En los dos casos `prisma migrate diff` contra `schema.prisma` no da diferencias. Los perfiles conservaron sus datos con `isActive=false`, las sesiones antiguas quedaron revocadas con `familyId = id`, y el usuario bcrypt entró y quedó con `$argon2id$`.
+```sql
+SELECT count(*) FROM users WHERE "passwordHash" NOT LIKE '$argon2id$%';  -- debe dar 0
+```
 
-## 4. S8: longitud de la contraseña y bcrypt heredado
+Probado (lote 5): desde cero (`migrate deploy` en una BD vacía) y sobre una BD con el esquema anterior y datos (mascotas, perfiles públicos con nombre, una sesión activa y otra revocada). En los dos casos `prisma migrate diff` contra `schema.prisma` no da diferencias. Los perfiles conservaron sus datos con `isActive=false` y las sesiones antiguas quedaron revocadas con `familyId = id`.
+
+## 4. S8: longitud de la contraseña; bcrypt retirado
 
 - **Tope contra DoS:** 256 bytes UTF-8 en registro y login (`MAX_PASSWORD_BYTES`). Argon2id no trunca, así que cuenta la contraseña entera. El coste de Argon2id apenas depende de la longitud: el tope limita el cuerpo y el trabajo previo, y el número de intentos lo limita el rate limit (§2 bis: 5/min por email + IP y 30/hora por email). El tope deja sitio de sobra para frases de paso y gestores de contraseñas (≥ 64 caracteres aunque sean de 4 bytes).
-- **Regla para bcrypt heredado:** se verifica como cuando se creó el hash. Se le pasa la contraseña completa a bcrypt, que solo mira los primeros 72 bytes, así que las cuentas creadas con más de 72 bytes antes del lote de seguridad 1–3 vuelven a entrar con su contraseña completa. El rehash a Argon2id **solo** se hace si la contraseña ocupa **menos** de 72 bytes, porque entonces lo verificado es exactamente lo que se guarda (con 72 justos puede ser el prefijo truncado de una contraseña más larga: Security B3). Con más de 72 bytes, bcrypt no ha comprobado el resto: rehashear fijaría como contraseña la variante tecleada en ese intento (un error después del byte 72 la cambiaría sin avisar). Por eso esas cuentas siguen en bcrypt, con la misma seguridad que ya tenían, hasta que exista el cambio o la recuperación de contraseña (pendiente).
-- **Tiempos:** un email inexistente se verifica contra un hash Argon2id ficticio con los mismos parámetros (≈ 22 ms), igual que un usuario Argon2id. Mientras queden hashes bcrypt, el login de esas cuentas tarda ≈ 350–380 ms y es distinguible por tiempo: es un residuo conocido que desaparece a medida que entran. El worker thread del lote 4 se mantiene **solo** para esa verificación bcrypt (bcryptjs es JS puro y bloquearía el bucle); se podrá retirar junto con `bcryptjs` cuando no quede ningún hash `$2`:
-  ```sql
-  SELECT count(*) FROM users WHERE "passwordHash" LIKE '$2%';
-  ```
+- **bcrypt retirado:** el proyecto no se ha publicado y no hay usuarios reales, así que no hay hashes bcrypt que migrar. Se retiraron `bcryptjs` (dependencia y lockfile), la verificación y el rehash heredados y el worker thread del lote 4, que solo existía para bcryptjs (JS puro, ~380 ms por verificación). Con ello desaparecen Security B2 (canal temporal de las cuentas bcrypt) y B3 (rehash del prefijo de 72 bytes), y QA N-08. `PasswordHasher.verify` solo acepta `$argon2id$`; cualquier otro formato da `valid: false` tras verificar contra el hash ficticio, así que tarda lo mismo.
+- **Worker thread:** ya no hace falta. `@node-rs/argon2` es nativo y asíncrono (threadpool de libuv) y no bloquea el bucle de eventos. Se mantienen los criterios del lote 4 (e2e `throttling`): tiempos de login con usuario inexistente y con contraseña errónea dentro de ±20 %, y `/health` en menos de 1 s con 50 logins concurrentes, tanto con los límites reales como sin límite (50 verificaciones Argon2id reales).
+- **Tiempos:** un email inexistente o un hash con otro formato se verifican contra un hash Argon2id ficticio con los mismos parámetros (≈ 22 ms), igual que un usuario real.
+- **Si hiciera falta volver a bcrypt** (por ejemplo, si apareciesen cuentas heredadas), basta con `git revert` del commit que lo retiró: es autocontenido y deja el código como en el commit anterior, que ya aplica Security B3 (el rehash a Argon2id solo con contraseñas de **menos** de 72 bytes).
 
 ## 5. Latencia medida (2026-12-06, i7-1065G7, 8 hilos, Node 22.23)
 
@@ -102,7 +105,6 @@ Probado: desde cero (`migrate deploy` en una BD vacía) y sobre una BD con el es
 | Argon2id hash | 23 ms | 30 ms |
 | Argon2id verify | 22 ms | 30 ms |
 | 50 verify concurrentes | 0,74 s en total; retraso máximo del bucle de eventos de 8 ms | |
-| bcryptjs coste 12 (heredado) | 383 ms | |
 
 ## 6. Reversión manual
 
@@ -135,7 +137,7 @@ La reversión es de código y BD a la vez: la API anterior no entiende el esquem
    ```
 3. Despliega la versión anterior de la API y de la web.
 
-**Lo que no se revierte:** los hashes ya convertidos a `$argon2id$`. La API anterior (bcryptjs) no los verifica, así que esos usuarios no podrían entrar. Para volver atrás después de logins reales, hace falta una versión intermedia que verifique Argon2id y bcrypt sin rehashear, o restaurar la copia de seguridad del paso 1 (perdiendo lo escrito después).
+**Lo que no se revierte:** las contraseñas. Todas son Argon2id desde el lote 5 y la API anterior (bcryptjs) no las verifica. Por eso, después de registros o logins reales, volver a la versión anterior deja fuera a esas cuentas: hay que restaurar la copia de seguridad del paso 1 (perdiendo lo escrito después) o desplegar una versión intermedia que verifique Argon2id.
 
 ## 7. Conservación de las sesiones (para la política de privacidad)
 
@@ -162,7 +164,7 @@ WHERE (s."expiresAt" < (now() AT TIME ZONE 'UTC') - INTERVAL '1 day'
 
 ## 8. Pendientes
 
-- Cambio y recuperación de contraseña. Al implementarlos hay que revocar todas las familias del usuario y rehashear las cuentas bcrypt de más de 72 bytes.
+- Cambio y recuperación de contraseña. Al implementarlos hay que revocar todas las familias del usuario.
 - «Cerrar todas las sesiones» y una lista de sesiones para el usuario (`userAgent` ya se guarda; `ipHash` sigue sin usarse).
 - Prueba en navegador real (Playwright no está instalado en el proyecto). Hoy está cubierta con las pruebas de `apps/web/tests` y con una prueba integrada de la clase `Session` contra la API real.
 - Repetir la medida de latencia en el servidor de producción.

@@ -69,8 +69,9 @@ export class UsersService {
     }
 
     if (needsRehash) {
-      // Rehash progresivo bcrypt -> Argon2id con la contraseña recién verificada. Condicionado al
-      // hash leído: si otro login concurrente ya lo cambió, no se pisa.
+      // Rehash a los parámetros actuales de Argon2id (p. ej. tras subirlos) con la contraseña
+      // recién verificada. Condicionado al hash leído: si otro login concurrente ya lo cambió, no
+      // se pisa.
       const passwordHash = await this.hasher.hash(dto.password);
       await this.prisma.user.updateMany({
         where: { id: user.id, passwordHash: user.passwordHash },

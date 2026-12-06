@@ -80,9 +80,7 @@ const login = (app: INestApplication<App>, body: object, ip?: string) => {
 beforeAll(async () => {
   // Hash Argon2id real (mismos parámetros que producción): el usuario existente usa el algoritmo
   // nuevo, igual que el hash ficticio de los inexistentes.
-  const hasher = new PasswordHasher();
-  userHash = await hasher.hash(PASSWORD);
-  await hasher.onModuleDestroy();
+  userHash = await new PasswordHasher().hash(PASSWORD);
 });
 
 describe('Rate limit de /auth/login (sin BD)', () => {

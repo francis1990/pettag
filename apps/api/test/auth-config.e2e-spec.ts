@@ -8,6 +8,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import request from 'supertest';
 import { App } from 'supertest/types';
 import { DEFAULT_DEV_CORS_ORIGIN, validateEnv } from '../src/config/env.validation';
+import { PasswordHasher } from '../src/common/crypto/password-hasher';
 import { UsersModule } from '../src/modules/users/users.module';
 import { JWT_AUDIENCE, JWT_ISSUER } from '../src/modules/users/auth.constants';
 import { PrismaService } from '../src/shared/prisma/prisma.service';
@@ -31,7 +32,7 @@ const fakePrisma = {
   user: {
     findFirst: async () => ({ ...fakeUser }),
     findUnique: async () => ({ ...fakeUser }),
-    updateMany: async () => ({ count: 1 }), // rehash progresivo tras login con bcrypt
+    updateMany: async () => ({ count: 1 }), // rehash si cambian los parámetros de Argon2id
   },
   userSession: {
     // El guard consulta la sesión `sid` junto con su usuario.
@@ -79,8 +80,8 @@ describe('Auth y configuración (sin BD)', () => {
   it('login emite HS256 con iss/aud/15m y sin email en el payload', async () => {
     fakePrisma.user.findUnique = async () => ({
       ...fakeUser,
-      // hash bcrypt real de una contraseña aleatoria de esta ejecución
-      passwordHash: await (await import('bcryptjs')).default.hash('Clave-Aleatoria-123', 4),
+      // hash Argon2id real de una contraseña de esta ejecución
+      passwordHash: await new PasswordHasher().hash('Clave-Aleatoria-123'),
     });
     const res = await request(app.getHttpServer())
       .post('/api/v1/auth/login').set('Origin', ORIGIN)

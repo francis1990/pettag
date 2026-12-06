@@ -1,8 +1,17 @@
+import * as argon2 from '@node-rs/argon2';
 import { DUMMY_PASSWORD_HASH, PasswordHasher } from './password-hasher';
 
-describe('PasswordHasher (Argon2id + bcrypt heredado)', () => {
+// verify real, pero espiable: comprueba contra qué hash se verifica sin medir tiempos.
+jest.mock('@node-rs/argon2', () => {
+  const actual = jest.requireActual('@node-rs/argon2');
+  return { ...actual, verify: jest.fn(actual.verify) };
+});
+
+// Argon2id real (≈ 20 ms por operación); margen para una máquina cargada o la caché fría.
+jest.setTimeout(30_000);
+
+describe('PasswordHasher (Argon2id)', () => {
   const hasher = new PasswordHasher();
-  afterAll(() => hasher.onModuleDestroy());
 
   it('hashea con Argon2id m=19 MiB, t=2, p=1 y verifica', async () => {
     const hash = await hasher.hash('Clave-Aleatoria-123');
@@ -19,50 +28,35 @@ describe('PasswordHasher (Argon2id + bcrypt heredado)', () => {
     });
   });
 
-  it('bcrypt heredado: verifica y pide rehash', async () => {
-    const legacy = await hasher.legacyBcryptHash('Clave-Aleatoria-123', 4);
-    expect(legacy).toMatch(/^\$2[aby]\$04\$/);
-    await expect(hasher.verify('Clave-Aleatoria-123', legacy)).resolves.toEqual({ valid: true, needsRehash: true });
-    await expect(hasher.verify('otra', legacy)).resolves.toEqual({ valid: false, needsRehash: true });
-  });
-
-  it('S8: bcrypt heredado de más de 72 bytes entra con la contraseña completa, pero no pide rehash', async () => {
-    const long = 'Aa1-' + 'ñ'.repeat(40); // 84 bytes; bcrypt usó solo los primeros 72
-    const legacy = await hasher.legacyBcryptHash(long, 4);
-    await expect(hasher.verify(long, legacy)).resolves.toEqual({ valid: true, needsRehash: false });
-    // Semántica bcrypt de siempre: lo que pase del byte 72 no se comprueba.
-    const variant = Buffer.from(long).subarray(0, 72).toString() + 'otra-cola';
-    await expect(hasher.verify(variant, legacy)).resolves.toEqual({ valid: true, needsRehash: false });
-    // B3: los 72 primeros bytes exactos también verifican (bcrypt trunca), pero NO piden rehash.
-    const prefix72 = Buffer.from(long).subarray(0, 72).toString();
-    expect(Buffer.byteLength(prefix72)).toBe(72);
-    await expect(hasher.verify(prefix72, legacy)).resolves.toEqual({ valid: true, needsRehash: false });
-  });
-
-  it('B3: el rehash solo se pide con menos de 72 bytes (71 sí; 72 justos no, es ambiguo)', async () => {
-    const exact = 'Aa1-' + 'x'.repeat(68);
-    const legacy72 = await hasher.legacyBcryptHash(exact, 4);
-    await expect(hasher.verify(exact, legacy72)).resolves.toEqual({ valid: true, needsRehash: false });
-    const short = 'Aa1-' + 'x'.repeat(67);
-    const legacy71 = await hasher.legacyBcryptHash(short, 4);
-    await expect(hasher.verify(short, legacy71)).resolves.toEqual({ valid: true, needsRehash: true });
-  });
-
-  it('Argon2id con otros parámetros: válido pero pide rehash', async () => {
+  it('Argon2id con otros parámetros: válido pero pide rehash (solo si la contraseña es correcta)', async () => {
     const { hash, Algorithm } = await import('@node-rs/argon2');
     const weak = await hash('x-Clave-1', { algorithm: Algorithm.Argon2id, memoryCost: 8192, timeCost: 1, parallelism: 1 });
     await expect(hasher.verify('x-Clave-1', weak)).resolves.toEqual({ valid: true, needsRehash: true });
+    await expect(hasher.verify('otra', weak)).resolves.toEqual({ valid: false, needsRehash: false });
+  });
+
+  it('bcrypt ya no se acepta: un hash $2b$ da inválido sin lanzar (ni con la contraseña correcta)', async () => {
+    // bcrypt de 'Clave-Heredada-123' (coste 10), generado una vez con bcryptjs antes de retirarlo.
+    const legacy = '$2b$10$0IO.FcwbSE8x/ufCQCFMcuEnICL/xLS8uqIkMaIe2ovoLUOgM2n8S';
+    await expect(hasher.verify('Clave-Heredada-123', legacy)).resolves.toEqual({ valid: false, needsRehash: false });
   });
 
   it('hash mal formado o desconocido: inválido sin lanzar', async () => {
     await expect(hasher.verify('x', '$argon2id$roto')).resolves.toEqual({ valid: false, needsRehash: false });
+    await expect(hasher.verify('x', '$argon2i$v=19$m=4096,t=3,p=1$c2FsdHNhbHQ$aGFzaA')).resolves.toEqual({
+      valid: false,
+      needsRehash: false,
+    });
     await expect(hasher.verify('x', 'texto-plano')).resolves.toEqual({ valid: false, needsRehash: false });
     await expect(hasher.verify('x', '')).resolves.toEqual({ valid: false, needsRehash: false });
   });
 
-  it('tras cerrarse crea otro worker de bcrypt en la siguiente llamada', async () => {
-    await hasher.onModuleDestroy();
-    const legacy = await hasher.legacyBcryptHash('x', 4);
-    await expect(hasher.verify('x', legacy)).resolves.toMatchObject({ valid: true });
+  it('un formato desconocido hace el mismo trabajo que un hash real: verifica contra el ficticio', async () => {
+    const verify = argon2.verify as jest.MockedFunction<typeof argon2.verify>;
+    verify.mockClear();
+    const legacy = '$2b$10$0IO.FcwbSE8x/ufCQCFMcuEnICL/xLS8uqIkMaIe2ovoLUOgM2n8S';
+    await expect(hasher.verify('Clave-Heredada-123', legacy)).resolves.toEqual({ valid: false, needsRehash: false });
+    expect(verify).toHaveBeenCalledTimes(1);
+    expect(verify).toHaveBeenCalledWith(DUMMY_PASSWORD_HASH, 'Clave-Heredada-123');
   });
 });
