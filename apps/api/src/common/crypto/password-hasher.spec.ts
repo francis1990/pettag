@@ -33,10 +33,19 @@ describe('PasswordHasher (Argon2id + bcrypt heredado)', () => {
     // Semántica bcrypt de siempre: lo que pase del byte 72 no se comprueba.
     const variant = Buffer.from(long).subarray(0, 72).toString() + 'otra-cola';
     await expect(hasher.verify(variant, legacy)).resolves.toEqual({ valid: true, needsRehash: false });
-    // Justo 72 bytes: sí pide rehash (lo verificado es exactamente la contraseña).
+    // B3: los 72 primeros bytes exactos también verifican (bcrypt trunca), pero NO piden rehash.
+    const prefix72 = Buffer.from(long).subarray(0, 72).toString();
+    expect(Buffer.byteLength(prefix72)).toBe(72);
+    await expect(hasher.verify(prefix72, legacy)).resolves.toEqual({ valid: true, needsRehash: false });
+  });
+
+  it('B3: el rehash solo se pide con menos de 72 bytes (71 sí; 72 justos no, es ambiguo)', async () => {
     const exact = 'Aa1-' + 'x'.repeat(68);
     const legacy72 = await hasher.legacyBcryptHash(exact, 4);
-    await expect(hasher.verify(exact, legacy72)).resolves.toEqual({ valid: true, needsRehash: true });
+    await expect(hasher.verify(exact, legacy72)).resolves.toEqual({ valid: true, needsRehash: false });
+    const short = 'Aa1-' + 'x'.repeat(67);
+    const legacy71 = await hasher.legacyBcryptHash(short, 4);
+    await expect(hasher.verify(short, legacy71)).resolves.toEqual({ valid: true, needsRehash: true });
   });
 
   it('Argon2id con otros parámetros: válido pero pide rehash', async () => {

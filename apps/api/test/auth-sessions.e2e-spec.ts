@@ -318,6 +318,18 @@ d('Auth v2: sesiones y refresh rotatorio (PostgreSQL real)', () => {
     await api().post('/api/v1/auth/login').set('Origin', ORIGIN).send({ email, password: 'Incorrecta-123456' }).expect(401);
   });
 
+  it('B3: con los 72 primeros bytes de una contraseña bcrypt más larga entra, pero no se rehashea', async () => {
+    const email = newEmail();
+    const password = `Aa1-${'x'.repeat(96)}`; // 100 bytes
+    const legacy = await hasher.legacyBcryptHash(password, 10);
+    await prisma.user.create({ data: { email, passwordHash: legacy, status: 'ACTIVE' } });
+    const prefix = password.slice(0, 72);
+    await api().post('/api/v1/auth/login').set('Origin', ORIGIN).send({ email, password: prefix }).expect(201);
+    expect((await prisma.user.findUnique({ where: { email } }))!.passwordHash).toBe(legacy);
+    // La contraseña completa (la del gestor del usuario) sigue entrando.
+    await api().post('/api/v1/auth/login').set('Origin', ORIGIN).send({ email, password }).expect(201);
+  });
+
   it('access token de otro usuario con sid ajeno → 401 (sid y sub deben casar)', async () => {
     const a = await registerAndLogin();
     const b = await registerAndLogin();

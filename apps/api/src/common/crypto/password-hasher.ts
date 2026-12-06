@@ -39,7 +39,7 @@ export interface VerifyResult {
   valid: boolean;
   /**
    * true si conviene guardar un hash nuevo con esta contraseña: bcrypt heredado (solo si la
-   * contraseña cabe en 72 bytes, ver verify) o Argon2id con otros parámetros.
+   * contraseña ocupa menos de 72 bytes, ver verify) o Argon2id con otros parámetros.
    */
   needsRehash: boolean;
 }
@@ -84,7 +84,7 @@ export class PasswordHasher implements OnModuleDestroy {
    * que se verifica igual que entonces (se le pasa la contraseña completa y bcrypt la trunca): las
    * cuentas creadas con más de 72 bytes vuelven a entrar con su contraseña completa, sin perder ni
    * ganar seguridad respecto a lo que ya tenían. El rehash a Argon2id solo se pide si la contraseña
-   * cabe en 72 bytes, porque entonces lo verificado es exactamente lo que se va a guardar. Con más
+   * ocupa menos de 72 bytes, porque entonces lo verificado es exactamente lo que se va a guardar. Con más
    * de 72 bytes, bcrypt no ha comprobado el resto; rehashear fijaría como contraseña la variante
    * tecleada en ese intento (un error después del byte 72 la cambiaría sin avisar), así que el hash
    * se queda en bcrypt hasta que el usuario cambie la contraseña.
@@ -92,7 +92,9 @@ export class PasswordHasher implements OnModuleDestroy {
   async verify(password: string, stored: string): Promise<VerifyResult> {
     if (BCRYPT_PREFIX.test(stored)) {
       const valid = await this.bcrypt<boolean>('compare', password, stored);
-      const fits = Buffer.byteLength(password, 'utf8') <= BCRYPT_MAX_BYTES;
+      // Estrictamente menor (Security B3): con 72 bytes justos, la entrada puede ser el prefijo
+      // truncado de una contraseña más larga y rehashearla dejaría fuera la contraseña completa.
+      const fits = Buffer.byteLength(password, 'utf8') < BCRYPT_MAX_BYTES;
       return { valid, needsRehash: fits };
     }
     if (stored.startsWith('$argon2')) {
