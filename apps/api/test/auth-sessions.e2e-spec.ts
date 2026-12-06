@@ -179,14 +179,17 @@ d('Auth v2: sesiones y refresh rotatorio (PostgreSQL real)', () => {
     await logout().expect(204); // sin cookie
   });
 
+  // Fechas fijadas en BD con al menos 5 s de margen respecto a los 15 s: el resultado no depende
+  // de lo que tarde la petición (los bordes exactos, 14 999 ms y 15 000 ms, van en la unitaria
+  // con reloj fijo).
   describe('B4 / QA N-06: gracia de 15 s (fechas controladas en BD, sin esperas)', () => {
     const familyRevoked = async (familyId: string) =>
       (await prisma.userSession.findMany({ where: { familyId } })).every((s) => s.revokedAt !== null);
     const setRotatedAt = (id: string, msAgo: number) =>
       prisma.userSession.update({ where: { id }, data: { rotatedAt: new Date(Date.now() - msAgo) } });
 
-    it('un segundo refresh con el mismo token tras el commit del primero (0 ms, 5 ms, 14 s) → 401 sin revocar', async () => {
-      for (const msAgo of [0, 5, 100, 14_000]) {
+    it('un segundo refresh con el mismo token tras el commit del primero (0 ms, 5 ms, 100 ms, 10 s) → 401 sin revocar', async () => {
+      for (const msAgo of [0, 5, 100, 10_000]) {
         const { access, rt } = await registerAndLogin();
         const winner = await refresh(rt).expect(200);
         if (msAgo > 0) await setRotatedAt(sid(access), msAgo);
@@ -199,10 +202,10 @@ d('Auth v2: sesiones y refresh rotatorio (PostgreSQL real)', () => {
       }
     });
 
-    it('fuera de la gracia (rotado hace 16 s) la reutilización revoca la familia', async () => {
+    it('fuera de la gracia (rotado hace 20 s) la reutilización revoca la familia', async () => {
       const { access, rt } = await registerAndLogin();
       const winner = await refresh(rt).expect(200);
-      await setRotatedAt(sid(access), 16_000);
+      await setRotatedAt(sid(access), 20_000);
       const reuse = await refresh(rt).expect(401);
       expect(refreshCookie(reuse)?.value).toBe(''); // aquí sí se borra la cookie
       expect(await familyRevoked(sid(access))).toBe(true);

@@ -2,6 +2,10 @@ import { JwtService } from '@nestjs/jwt';
 import { PrismaService } from '../../shared/prisma/prisma.service';
 import { hashRefreshToken, SessionsService } from './sessions.service';
 
+/** Reloj fijo (temporizadores falsos): las pruebas de tiempos no dependen de la carga de la máquina. */
+const NOW = new Date('2026-12-06T12:00:00.000Z');
+const ago = (ms: number) => new Date(NOW.getTime() - ms);
+
 const USER = { id: '3f2b8c1e-9a4d-4e6b-8c1f-2d7a5b9e0c11', email: 'a@b.c', status: 'ACTIVE', deletedAt: null };
 
 function row(over: Record<string, unknown> = {}) {
@@ -40,6 +44,11 @@ function setup(current: unknown, claimedCount = 1, root: { createdAt: Date } | n
 }
 
 describe('SessionsService.rotate', () => {
+  beforeEach(() => {
+    jest.useFakeTimers({ now: NOW, doNotFake: ['nextTick', 'setImmediate', 'queueMicrotask'] });
+  });
+  afterEach(() => jest.useRealTimers());
+
   it('guarda solo el SHA-256 del refresh (hex de 64)', () => {
     expect(hashRefreshToken('x')).toMatch(/^[0-9a-f]{64}$/);
     expect(hashRefreshToken('x')).not.toContain('x'.repeat(2));
@@ -65,12 +74,13 @@ describe('SessionsService.rotate', () => {
   });
 
   it.each([
-    ['rotado hace 16 s (fuera de la gracia)', { rotatedAt: new Date(Date.now() - 16_000), replacedBy: { rotatedAt: null, revokedAt: null } }],
-    ['rotado hace 1 s con el sucesor ya usado', { rotatedAt: new Date(Date.now() - 1000), replacedBy: { rotatedAt: new Date(), revokedAt: null } }],
-    ['rotado hace 1 s con el sucesor revocado', { rotatedAt: new Date(Date.now() - 1000), replacedBy: { rotatedAt: null, revokedAt: new Date() } }],
-    ['rotado sin sucesor', { rotatedAt: new Date(Date.now() - 1000), replacedBy: null }],
-    ['revocado', { revokedAt: new Date() }],
-    ['revocado y rotado hace 1 s', { revokedAt: new Date(), rotatedAt: new Date(Date.now() - 1000), replacedBy: { rotatedAt: null, revokedAt: null } }],
+    ['rotado hace 15 s justos (fuera de la gracia)', { rotatedAt: ago(15_000), replacedBy: { rotatedAt: null, revokedAt: null } }],
+    ['rotado hace 16 s (fuera de la gracia)', { rotatedAt: ago(16_000), replacedBy: { rotatedAt: null, revokedAt: null } }],
+    ['rotado hace 1 s con el sucesor ya usado', { rotatedAt: ago(1000), replacedBy: { rotatedAt: ago(0), revokedAt: null } }],
+    ['rotado hace 1 s con el sucesor revocado', { rotatedAt: ago(1000), replacedBy: { rotatedAt: null, revokedAt: ago(0) } }],
+    ['rotado sin sucesor', { rotatedAt: ago(1000), replacedBy: null }],
+    ['revocado', { revokedAt: ago(0) }],
+    ['revocado y rotado hace 1 s', { revokedAt: ago(0), rotatedAt: ago(1000), replacedBy: { rotatedAt: null, revokedAt: null } }],
   ])('presentar un refresh %s es reutilización: revoca la familia', async (_n, over) => {
     const { service, updateMany } = setup(row(over));
     await expect(service.rotate('rt')).resolves.toMatchObject({ ok: false, reason: 'reused' });
@@ -96,11 +106,11 @@ describe('SessionsService.rotate', () => {
   });
 
   describe('B4: gracia de 15 s para el refresh concurrente', () => {
-    it.each([0, 5, 1000, 14_000])(
+    it.each([0, 5, 1000, 14_999])(
       'rotado hace %i ms con el sucesor sin usar → carrera: 401 sin revocar ni borrar la cookie',
       async (ms) => {
         const { service, updateMany, create } = setup(
-          row({ rotatedAt: new Date(Date.now() - ms), replacedBy: { rotatedAt: null, revokedAt: null } }),
+          row({ rotatedAt: ago(ms), replacedBy: { rotatedAt: null, revokedAt: null } }),
         );
         await expect(service.rotate('rt')).resolves.toEqual({ ok: false, reason: 'race', clearCookie: false });
         expect(updateMany).not.toHaveBeenCalled();
