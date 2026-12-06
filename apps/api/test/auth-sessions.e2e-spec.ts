@@ -175,17 +175,58 @@ d('Auth v2: sesiones y refresh rotatorio (PostgreSQL real)', () => {
     await logout().expect(204); // sin cookie
   });
 
-  it('de dos refresh concurrentes con el mismo token solo uno gana; el perdedor no revoca la familia', async () => {
-    for (let round = 0; round < 8; round++) {
-      const { rt } = await registerAndLogin();
-      const results = await Promise.all([refresh(rt), refresh(rt), refresh(rt)]);
-      const ok = results.filter((r) => r.status === 200);
-      expect(ok).toHaveLength(1);
-      expect(results.filter((r) => r.status === 401)).toHaveLength(2);
-      // El ganador sigue con una sesión válida: refresh y access nuevos funcionan.
-      await me(ok[0].body.accessToken).expect(200);
-      await refresh(refreshCookie(ok[0])!.value).expect(200);
-    }
+  describe('B4 / QA N-06: gracia de 15 s (fechas controladas en BD, sin esperas)', () => {
+    const familyRevoked = async (familyId: string) =>
+      (await prisma.userSession.findMany({ where: { familyId } })).every((s) => s.revokedAt !== null);
+    const setRotatedAt = (id: string, msAgo: number) =>
+      prisma.userSession.update({ where: { id }, data: { rotatedAt: new Date(Date.now() - msAgo) } });
+
+    it('un segundo refresh con el mismo token tras el commit del primero (0 ms, 5 ms, 14 s) → 401 sin revocar', async () => {
+      for (const msAgo of [0, 5, 100, 14_000]) {
+        const { access, rt } = await registerAndLogin();
+        const winner = await refresh(rt).expect(200);
+        if (msAgo > 0) await setRotatedAt(sid(access), msAgo);
+        const late = await refresh(rt).expect(401);
+        expect(late.body.code).toBe('INVALID_REFRESH_TOKEN');
+        expect(refreshCookie(late)).toBeUndefined(); // no pisa la cookie del ganador
+        expect(await familyRevoked(sid(access))).toBe(false);
+        await me(winner.body.accessToken).expect(200);
+        await refresh(refreshCookie(winner)!.value).expect(200);
+      }
+    });
+
+    it('fuera de la gracia (rotado hace 16 s) la reutilización revoca la familia', async () => {
+      const { access, rt } = await registerAndLogin();
+      const winner = await refresh(rt).expect(200);
+      await setRotatedAt(sid(access), 16_000);
+      const reuse = await refresh(rt).expect(401);
+      expect(refreshCookie(reuse)?.value).toBe(''); // aquí sí se borra la cookie
+      expect(await familyRevoked(sid(access))).toBe(true);
+      await me(winner.body.accessToken).expect(401);
+      await refresh(refreshCookie(winner)!.value).expect(401);
+    });
+
+    it('dentro de la gracia pero con el sucesor ya usado, la reutilización revoca la familia', async () => {
+      const { access, rt } = await registerAndLogin();
+      const r1 = await refresh(rt).expect(200);
+      const r2 = await refresh(refreshCookie(r1)!.value).expect(200); // el sucesor ya se canjeó
+      await refresh(rt).expect(401); // rt se rotó hace milisegundos
+      expect(await familyRevoked(sid(access))).toBe(true);
+      await me(r2.body.accessToken).expect(401);
+    });
+
+    it('de tres refresh concurrentes con el mismo token gana uno y la familia sigue viva (8 rondas)', async () => {
+      for (let round = 0; round < 8; round++) {
+        const { access, rt } = await registerAndLogin();
+        const results = await Promise.all([refresh(rt), refresh(rt), refresh(rt)]);
+        const ok = results.filter((r) => r.status === 200);
+        expect(ok).toHaveLength(1);
+        expect(results.filter((r) => r.status === 401)).toHaveLength(2);
+        expect(await familyRevoked(sid(access))).toBe(false);
+        await me(ok[0].body.accessToken).expect(200);
+        await refresh(refreshCookie(ok[0])!.value).expect(200);
+      }
+    });
   });
 
   it('CSRF: /auth/refresh y /auth/logout exigen Origin de CORS_ORIGINS', async () => {

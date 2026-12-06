@@ -13,6 +13,7 @@ function row(over: Record<string, unknown> = {}) {
     expiresAt: new Date(Date.now() + 60_000),
     revokedAt: null,
     rotatedAt: null,
+    replacedBy: null,
     userAgent: 'ua',
     user: USER,
     ...over,
@@ -64,8 +65,12 @@ describe('SessionsService.rotate', () => {
   });
 
   it.each([
-    ['ya rotado', { rotatedAt: new Date() }],
+    ['rotado hace 16 s (fuera de la gracia)', { rotatedAt: new Date(Date.now() - 16_000), replacedBy: { rotatedAt: null, revokedAt: null } }],
+    ['rotado hace 1 s con el sucesor ya usado', { rotatedAt: new Date(Date.now() - 1000), replacedBy: { rotatedAt: new Date(), revokedAt: null } }],
+    ['rotado hace 1 s con el sucesor revocado', { rotatedAt: new Date(Date.now() - 1000), replacedBy: { rotatedAt: null, revokedAt: new Date() } }],
+    ['rotado sin sucesor', { rotatedAt: new Date(Date.now() - 1000), replacedBy: null }],
     ['revocado', { revokedAt: new Date() }],
+    ['revocado y rotado hace 1 s', { revokedAt: new Date(), rotatedAt: new Date(Date.now() - 1000), replacedBy: { rotatedAt: null, revokedAt: null } }],
   ])('presentar un refresh %s es reutilización: revoca la familia', async (_n, over) => {
     const { service, updateMany } = setup(row(over));
     await expect(service.rotate('rt')).resolves.toMatchObject({ ok: false, reason: 'reused' });
@@ -88,6 +93,20 @@ describe('SessionsService.rotate', () => {
       await expect(service.rotate('rt')).resolves.toMatchObject({ ok: false, reason: 'inactive-user' });
       expect(updateMany).toHaveBeenCalled();
     }
+  });
+
+  describe('B4: gracia de 15 s para el refresh concurrente', () => {
+    it.each([0, 5, 1000, 14_000])(
+      'rotado hace %i ms con el sucesor sin usar → carrera: 401 sin revocar ni borrar la cookie',
+      async (ms) => {
+        const { service, updateMany, create } = setup(
+          row({ rotatedAt: new Date(Date.now() - ms), replacedBy: { rotatedAt: null, revokedAt: null } }),
+        );
+        await expect(service.rotate('rt')).resolves.toEqual({ ok: false, reason: 'race', clearCookie: false });
+        expect(updateMany).not.toHaveBeenCalled();
+        expect(create).not.toHaveBeenCalled();
+      },
+    );
   });
 
   describe('B1: caducidad absoluta de la familia (30 días desde el login)', () => {

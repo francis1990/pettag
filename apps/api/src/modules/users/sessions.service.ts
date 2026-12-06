@@ -2,7 +2,12 @@ import { Injectable } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { PrismaService } from '../../shared/prisma/prisma.service';
-import { REFRESH_FAMILY_MAX_MS, REFRESH_TOKEN_BYTES, REFRESH_TTL_MS } from './auth.constants';
+import {
+  REFRESH_FAMILY_MAX_MS,
+  REFRESH_REUSE_GRACE_MS,
+  REFRESH_TOKEN_BYTES,
+  REFRESH_TTL_MS,
+} from './auth.constants';
 
 export interface IssuedSession {
   accessToken: string;
@@ -19,8 +24,9 @@ export interface SessionUser {
 export type RotateResult =
   | { ok: true; session: IssuedSession; user: SessionUser }
   /**
-   * `clearCookie: false` solo cuando se pierde la carrera atómica contra otra rotación del mismo
-   * token: la respuesta ganadora ya fija la cookie nueva y borrarla aquí podría pisarla.
+   * `clearCookie: false` solo en una carrera con otra rotación del mismo token (la atómica o una
+   * que llega dentro de la gracia): la respuesta ganadora ya fija la cookie nueva y borrarla aquí
+   * podría pisarla.
    */
   | { ok: false; reason: 'invalid' | 'expired' | 'reused' | 'inactive-user' | 'race'; clearCookie: boolean };
 
@@ -43,8 +49,11 @@ function cleanUserAgent(ua: unknown): string | null {
  * - Una fila de `user_sessions` por refresh emitido; las de un mismo login comparten `familyId`.
  * - El access JWT lleva `sid` = id de la fila con la que se emitió; el guard lo comprueba.
  * - Rotar marca la fila con `rotatedAt` mediante un UPDATE condicional: de dos rotaciones
- *   concurrentes solo una gana. Presentar después un refresh ya rotado o revocado se trata como
- *   robo y revoca toda la familia.
+ *   concurrentes solo una gana.
+ * - Gracia de 15 s (B4): si el refresh se rotó hace menos de REFRESH_REUSE_GRACE_MS y su sucesor
+ *   no se ha usado, es otra petición de la misma carrera (otra pestaña, un reintento): 401 sin
+ *   revocar. Fuera de esa ventana, con el sucesor ya usado o con la fila revocada, presentar un
+ *   refresh ya canjeado se trata como robo y revoca toda la familia.
  * - Logout revoca la familia entera (todas las filas y, por tanto, todos sus `sid`).
  * - Caducidad: 14 días de inactividad (deslizante) y 30 días como máximo desde el login (B1). El
  *   inicio de la familia es el `createdAt` de su primera fila, cuyo `id` es el `familyId`.
@@ -77,10 +86,16 @@ export class SessionsService {
     const now = new Date();
     const current = await this.prisma.userSession.findUnique({
       where: { refreshTokenHash: hashRefreshToken(refreshToken) },
-      include: { user: { select: { id: true, email: true, status: true, deletedAt: true } } },
+      include: {
+        user: { select: { id: true, email: true, status: true, deletedAt: true } },
+        replacedBy: { select: { rotatedAt: true, revokedAt: true } },
+      },
     });
     if (!current) return { ok: false, reason: 'invalid', clearCookie: true };
 
+    if (!current.revokedAt && current.rotatedAt && this.withinGrace(current, now)) {
+      return { ok: false, reason: 'race', clearCookie: false };
+    }
     if (current.revokedAt || current.rotatedAt) {
       // Reutilización de un refresh ya canjeado o revocado: alguien más tiene la familia.
       await this.revokeFamily(current.familyId);
@@ -156,6 +171,21 @@ export class SessionsService {
       where: { familyId, revokedAt: null },
       data: { revokedAt: new Date() },
     });
+  }
+
+  /**
+   * B4: rotado hace menos de la gracia y con el sucesor sin usar (ni rotado ni revocado). Si el
+   * sucesor ya se canjeó, quien presenta el antiguo no es la misma carrera: reutilización.
+   */
+  private withinGrace(
+    session: { rotatedAt: Date | null; replacedBy: { rotatedAt: Date | null; revokedAt: Date | null } | null },
+    now: Date,
+  ): boolean {
+    if (!session.rotatedAt) return false;
+    const age = now.getTime() - session.rotatedAt.getTime();
+    const next = session.replacedBy;
+    const successorUnused = !!next && !next.rotatedAt && !next.revokedAt;
+    return age >= 0 && age < REFRESH_REUSE_GRACE_MS && successorUnused;
   }
 
   private newRefreshToken(): string {
