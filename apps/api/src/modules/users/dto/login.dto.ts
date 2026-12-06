@@ -7,7 +7,6 @@ export class LoginDto {
   email: string;
 
   @IsString()
-  @MaxLength(72)
   @MaxBytes(MAX_PASSWORD_BYTES, { message: PASSWORD_TOO_LONG_MESSAGE })
   password: string;
 }

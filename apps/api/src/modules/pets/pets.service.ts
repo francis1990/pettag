@@ -33,7 +33,7 @@ export class PetsService {
     return pet;
   }
 
-  /** Mascota, perfil público y estado de pérdida en UNA transacción: todo o nada. */
+  /** Mascota, perfil público (vacío e inactivo) y estado de pérdida en UNA transacción. */
   async create(ownerId: string, dto: CreatePetDto) {
     const petId = await this.prisma.$transaction(async (tx) => {
       const pet = await tx.pet.create({
@@ -51,14 +51,9 @@ export class PetsService {
           description: optionalText(dto.description) ?? null,
         },
       });
-      await tx.petPublicProfile.create({
-        data: {
-          petId: pet.id,
-          publicName: pet.name,
-          publicSpecies: pet.species,
-          publicBreed: pet.breed,
-        },
-      });
+      // Privado por defecto: el perfil público nace vacío e inactivo; no se copia nada de la
+      // mascota. Solo el dueño podrá rellenarlo y activarlo (función futura).
+      await tx.petPublicProfile.create({ data: { petId: pet.id, isActive: false } });
       await tx.lostStatusRecord.create({ data: { petId: pet.id } });
       return pet.id;
     });
@@ -81,22 +76,13 @@ export class PetsService {
       description: optionalText(dto.description),
     };
 
-    await this.prisma.$transaction(async (tx) => {
-      const { count } = await tx.pet.updateMany({
-        where: { id: petId, ownerId, deletedAt: null },
-        data,
-      });
-      if (count === 0) throw petNotFound();
-
-      await tx.petPublicProfile.updateMany({
-        where: { petId },
-        data: {
-          ...(dto.name !== undefined ? { publicName: dto.name } : {}),
-          ...(dto.species !== undefined ? { publicSpecies: dto.species } : {}),
-          ...(breed !== undefined ? { publicBreed: breed } : {}),
-        },
-      });
+    // El perfil público ya no se sincroniza con la mascota: es independiente y lo gestiona
+    // el dueño (privado por defecto).
+    const { count } = await this.prisma.pet.updateMany({
+      where: { id: petId, ownerId, deletedAt: null },
+      data,
     });
+    if (count === 0) throw petNotFound();
 
     return this.findOne(ownerId, petId);
   }

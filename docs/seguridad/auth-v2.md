@@ -1,0 +1,123 @@
+# Auth v2 (lote 5 de seguridad)
+
+Estado: implementado en la rama `fix/seguridad-lotes-4-5`. Decisiones del dueño: PETTAG_SPECIFICATION.md §7 (Autenticación), §18 (filas Autenticación y Cookies) y §21 E; plan de Security, lote 5 y D3, D6 y D7.
+
+## 1. Diseño
+
+| Pieza | Decisión |
+|---|---|
+| Contraseñas | Argon2id con `@node-rs/argon2`: m = 19 MiB, t = 2, p = 1. Los hashes bcrypt heredados se verifican y se rehashean a Argon2id en el siguiente login correcto (ver §4, regla S8). |
+| Access token | JWT HS256, 15 min, `iss=pettag-api`, `aud=pettag-web`, payload `{ sub, sid }` (sin email). La SPA lo guarda **solo en memoria**. |
+| Refresh token | Opaco, 32 bytes aleatorios (256 bits) en base64url (43 caracteres). En BD solo su SHA-256 en hex (`user_sessions.refreshTokenHash`, único). |
+| Cookie | `__Secure-pettag_rt`; `HttpOnly; Secure; SameSite=Strict; Path=/api/v1/auth`; `Expires` = 14 días, que se renuevan con cada rotación. |
+| Sesiones | Una fila de `user_sessions` por refresh emitido. Las de un mismo login comparten `familyId`. El `sid` del JWT es el `id` de la fila con la que se emitió. |
+| Guard | En una sola consulta (D7 a) comprueba que la sesión `sid` es de `sub`, no está revocada ni caducada, y que el usuario está `ACTIVE` y no borrado. |
+| Rotación | `POST /auth/refresh` crea la fila siguiente y reclama la actual con un `UPDATE … WHERE rotatedAt IS NULL AND revokedAt IS NULL`, todo en una transacción. |
+| Concurrencia | De dos refresh simultáneos con el mismo token, gana uno. El perdedor de la carrera (el que no reclama la fila) recibe 401, **no revoca** la familia y no borra la cookie. |
+| Reutilización | Presentar un refresh ya rotado o revocado, fuera de esa carrera, revoca **toda la familia**: todos sus refresh y todos sus `sid`. |
+| Logout | Revoca la familia del refresh de la cookie y borra la cookie. Es idempotente. |
+| CSRF | `/auth/refresh` y `/auth/logout`: cookie `SameSite=Strict` más `Origin` obligatorio, que debe estar en `CORS_ORIGINS` (coincidencia exacta). |
+| Topología | Web y API en el mismo sitio (D6 a). Con dominios de sitios distintos, `SameSite=Strict` impediría el refresh. |
+| Perfil público | Al dar de alta una mascota se crea vacío e inactivo (`isActive=false`, sin copiar datos) y ya no se sincroniza al editar la mascota. |
+
+La SPA (`apps/web/src/services/session.ts`):
+
+- hace un refresco silencioso al cargar (guard del router, una vez por carga);
+- ante un 401 de la API, refresca y repite la petición una vez;
+- si el refresh falla, limpia la sesión y vuelve a `/login?redirect=…`, aceptando solo rutas internas;
+- serializa los refresh: dentro de una pestaña con una sola promesa en curso, y entre pestañas con `navigator.locks` (`pettag-auth-refresh`);
+- tiene un botón «Cerrar sesión» en `/pets`.
+
+## 2. Contratos que cambian
+
+| Endpoint | Antes (lotes 1–4) | Ahora |
+|---|---|---|
+| `POST /auth/register` 201 | `{ user, accessToken }` | `{ user, accessToken, expiresIn: 900 }` + `Set-Cookie` del refresh. El refresh nunca va en el cuerpo. |
+| `POST /auth/login` 201 | `{ user, accessToken }` | Igual que el registro. Un hash bcrypt pasa a `$argon2id$` (salvo la excepción S8 de §4). |
+| `POST /auth/refresh` | no existía | 200 `{ user, accessToken, expiresIn }` + cookie nueva. 401 `INVALID_REFRESH_TOKEN` si falta la cookie o es desconocida, caducada, rotada o revocada (y la cookie se borra, salvo al perder la carrera). 403 `ORIGIN_NOT_ALLOWED` si el `Origin` falta o no está permitido. |
+| `POST /auth/logout` | no existía | 204 y cookie borrada (`Expires` en 1970), con cookie o sin ella. 403 `ORIGIN_NOT_ALLOWED` igual que refresh. |
+| Rutas con `Bearer` | JWT `{ sub }` | Exigen `{ sub, sid }`. Los tokens emitidos antes del despliegue (sin `sid`) dan **401**: los usuarios con sesión abierta tienen que volver a entrar. Un `sid` revocado (logout, reutilización o usuario deshabilitado) o caducado da 401 al instante. |
+| Contraseña (registro y login) | ≤ 72 bytes UTF-8 | ≤ **256** bytes UTF-8; más da 400 `password must not exceed 256 bytes (UTF-8)`. |
+| `POST /pets` → `publicProfile` | copiaba nombre, especie y raza | `isActive: false` y todos los campos públicos en `null`. |
+| `PATCH /pets/:id` → `publicProfile` | se sincronizaba con la mascota | no cambia. |
+
+Los clientes que no sean la SPA (scripts, Postman) tienen que enviar `Origin` con un valor de `CORS_ORIGINS` para usar refresh y logout. Esto es intencionado.
+
+## 3. Despliegue de la migración `20261202120000_auth_v2_sessions_public_profile`
+
+1. **Copia de seguridad** de la BD (`pg_dump -Fc`).
+2. **Comprobación previa.** `refreshTokenHash` pasa a ser único. El código anterior nunca escribía sesiones, pero si la tabla tuviera duplicados la migración fallaría (y se desharía entera):
+   ```sql
+   SELECT "refreshTokenHash", count(*) FROM user_sessions GROUP BY 1 HAVING count(*) > 1;
+   ```
+   Si devuelve filas, bórralas antes: son sesiones que nunca fueron válidas.
+3. Para la API antigua (o acepta que los JWT antiguos dejen de valer al cambiar de versión).
+4. `npx prisma migrate deploy` desde `apps/api` con `DATABASE_URL` de producción. Es una sola transacción con este efecto:
+   - en `user_sessions` añade `familyId` en 3 pasos (columna nula → relleno con `familyId = id` y todas las filas existentes revocadas → `NOT NULL`), además de `rotatedAt`, `replacedById` (FK a sí misma, única) y `lastUsedAt`; crea el índice único de `refreshTokenHash` y el índice de `familyId`;
+   - en `pet_public_profiles` añade `isActive` (por defecto `false`) y hace opcionales `publicName` y `publicSpecies`. Las filas existentes **conservan** los datos copiados y quedan **inactivas**.
+5. Arranca la API nueva. Variables: `CORS_ORIGINS` debe contener el origen exacto de la web (por ejemplo `https://app.ejemplo.com`); `TRUST_PROXY=1` detrás de Nginx (lote 4).
+6. Nginx (lote 7) debe servir la web y `/api/v1` en el mismo sitio y sobre HTTPS: la cookie es `Secure` y `__Secure-`.
+7. Mide la latencia de Argon2id en el servidor real (§5). Si `UV_THREADPOOL_SIZE` sigue en 4, como mucho habrá 4 hashes simultáneos (≈ 76 MiB).
+
+Efecto en los usuarios: todos tienen que volver a iniciar sesión una vez, porque los JWT sin `sid` dejan de valer. Los hashes bcrypt se convierten solos al entrar.
+
+Probado: desde cero (`migrate deploy` en una BD vacía) y sobre una BD con el esquema anterior y datos (usuarios con hash bcrypt, mascotas, perfiles públicos con nombre, una sesión activa y otra revocada). En los dos casos `prisma migrate diff` contra `schema.prisma` no da diferencias. Los perfiles conservaron sus datos con `isActive=false`, las sesiones antiguas quedaron revocadas con `familyId = id`, y el usuario bcrypt entró y quedó con `$argon2id$`.
+
+## 4. S8: longitud de la contraseña y bcrypt heredado
+
+- **Tope contra DoS:** 256 bytes UTF-8 en registro y login (`MAX_PASSWORD_BYTES`). Argon2id no trunca, así que cuenta la contraseña entera. El coste de Argon2id apenas depende de la longitud: el tope limita el cuerpo y el trabajo previo, y el número de intentos lo limita el rate limit del lote 4 (5/min por IP y por email). El tope deja sitio de sobra para frases de paso y gestores de contraseñas (≥ 64 caracteres aunque sean de 4 bytes).
+- **Regla para bcrypt heredado:** se verifica como cuando se creó el hash. Se le pasa la contraseña completa a bcrypt, que solo mira los primeros 72 bytes, así que las cuentas creadas con más de 72 bytes antes del lote de seguridad 1–3 vuelven a entrar con su contraseña completa. El rehash a Argon2id **solo** se hace si la contraseña cabe en 72 bytes, porque entonces lo verificado es exactamente lo que se guarda. Con más de 72 bytes, bcrypt no ha comprobado el resto: rehashear fijaría como contraseña la variante tecleada en ese intento (un error después del byte 72 la cambiaría sin avisar). Por eso esas cuentas siguen en bcrypt, con la misma seguridad que ya tenían, hasta que exista el cambio o la recuperación de contraseña (pendiente).
+- **Tiempos:** un email inexistente se verifica contra un hash Argon2id ficticio con los mismos parámetros (≈ 22 ms), igual que un usuario Argon2id. Mientras queden hashes bcrypt, el login de esas cuentas tarda ≈ 350–380 ms y es distinguible por tiempo: es un residuo conocido que desaparece a medida que entran. El worker thread del lote 4 se mantiene **solo** para esa verificación bcrypt (bcryptjs es JS puro y bloquearía el bucle); se podrá retirar junto con `bcryptjs` cuando no quede ningún hash `$2`:
+  ```sql
+  SELECT count(*) FROM users WHERE "passwordHash" LIKE '$2%';
+  ```
+
+## 5. Latencia medida (2026-12-06, i7-1065G7, 8 hilos, Node 22.23)
+
+| Operación | Mediana | p90 |
+|---|---|---|
+| Argon2id hash | 23 ms | 30 ms |
+| Argon2id verify | 22 ms | 30 ms |
+| 50 verify concurrentes | 0,74 s en total; retraso máximo del bucle de eventos de 8 ms | |
+| bcryptjs coste 12 (heredado) | 383 ms | |
+
+## 6. Reversión manual
+
+La reversión es de código y BD a la vez: la API anterior no entiende el esquema nuevo para el perfil público vacío, y la nueva no funciona sin las columnas nuevas.
+
+1. Para la API nueva y haz una copia de seguridad.
+2. Ejecuta este SQL (probado sobre una BD migrada con datos):
+   ```sql
+   BEGIN;
+   -- user_sessions: se pierde la información de rotación; las sesiones Auth v2 dejan de servir
+   -- (la API anterior no usa la tabla). Se borran porque sus refresh ya no se pueden canjear.
+   ALTER TABLE "user_sessions" DROP CONSTRAINT "user_sessions_replacedById_fkey";
+   DROP INDEX "user_sessions_replacedById_key";
+   DROP INDEX "user_sessions_familyId_idx";
+   DROP INDEX "user_sessions_refreshTokenHash_key";
+   DELETE FROM "user_sessions";
+   ALTER TABLE "user_sessions" DROP COLUMN "familyId", DROP COLUMN "lastUsedAt",
+     DROP COLUMN "replacedById", DROP COLUMN "rotatedAt";
+   -- pet_public_profiles: la API anterior exige nombre y especie; se rellenan desde la mascota
+   -- los perfiles creados vacíos por Auth v2.
+   UPDATE "pet_public_profiles" pp SET "publicName" = p."name"
+     FROM "pets" p WHERE p."id" = pp."petId" AND pp."publicName" IS NULL;
+   UPDATE "pet_public_profiles" pp SET "publicSpecies" = p."species"
+     FROM "pets" p WHERE p."id" = pp."petId" AND pp."publicSpecies" IS NULL;
+   ALTER TABLE "pet_public_profiles" ALTER COLUMN "publicName" SET NOT NULL,
+     ALTER COLUMN "publicSpecies" SET NOT NULL, DROP COLUMN "isActive";
+   DELETE FROM "_prisma_migrations"
+     WHERE "migration_name" = '20261202120000_auth_v2_sessions_public_profile';
+   COMMIT;
+   ```
+3. Despliega la versión anterior de la API y de la web.
+
+**Lo que no se revierte:** los hashes ya convertidos a `$argon2id$`. La API anterior (bcryptjs) no los verifica, así que esos usuarios no podrían entrar. Para volver atrás después de logins reales, hace falta una versión intermedia que verifique Argon2id y bcrypt sin rehashear, o restaurar la copia de seguridad del paso 1 (perdiendo lo escrito después).
+
+## 7. Pendientes
+
+- Limpieza periódica de `user_sessions` (filas caducadas, rotadas o revocadas con más de N días). Hoy crecen sin límite: una fila por login y otra por refresh.
+- Cambio y recuperación de contraseña. Al implementarlos hay que revocar todas las familias del usuario y rehashear las cuentas bcrypt de más de 72 bytes.
+- «Cerrar todas las sesiones» y una lista de sesiones para el usuario (`userAgent` ya se guarda; `ipHash` sigue sin usarse).
+- Prueba en navegador real (Playwright no está instalado en el proyecto). Hoy está cubierta con las pruebas de `apps/web/tests` y con una prueba integrada de la clase `Session` contra la API real.
+- Repetir la medida de latencia en el servidor de producción.

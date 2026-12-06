@@ -8,7 +8,6 @@ export class RegisterDto {
 
   @IsString()
   @MinLength(12)
-  @MaxLength(72)
   @MaxBytes(MAX_PASSWORD_BYTES, { message: PASSWORD_TOO_LONG_MESSAGE })
   @Matches(/[a-z]/, { message: 'password must contain a lowercase letter' })
   @Matches(/[A-Z]/, { message: 'password must contain an uppercase letter' })

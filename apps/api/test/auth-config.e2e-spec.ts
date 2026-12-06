@@ -14,6 +14,7 @@ import { PrismaService } from '../src/shared/prisma/prisma.service';
 
 const SECRET = randomBytes(48).toString('base64');
 const USER_ID = randomUUID();
+const SID = randomUUID();
 
 const fakeUser = {
   id: USER_ID,
@@ -27,6 +28,12 @@ const fakePrisma = {
   user: {
     findFirst: async () => ({ ...fakeUser }),
     findUnique: async () => ({ ...fakeUser }),
+    updateMany: async () => ({ count: 1 }), // rehash progresivo tras login con bcrypt
+  },
+  userSession: {
+    // El guard consulta la sesión `sid` junto con su usuario.
+    findFirst: async () => ({ user: { ...fakeUser } }),
+    create: async () => ({}),
   },
 };
 
@@ -63,7 +70,7 @@ describe('Auth y configuración (sin BD)', () => {
   const good = { expiresIn: '15m', issuer: JWT_ISSUER, audience: JWT_AUDIENCE } as const;
 
   it('acepta un token emitido con la configuración correcta', async () => {
-    await me(await jwt.signAsync({ sub: USER_ID }, good)).expect(200);
+    await me(await jwt.signAsync({ sub: USER_ID, sid: SID }, good)).expect(200);
   });
 
   it('login emite HS256 con iss/aud/15m y sin email en el payload', async () => {
@@ -82,6 +89,9 @@ describe('Auth y configuración (sin BD)', () => {
       .map((x) => JSON.parse(Buffer.from(x, 'base64url').toString()));
     expect(h.alg).toBe('HS256');
     expect(p).toMatchObject({ sub: USER_ID, iss: JWT_ISSUER, aud: JWT_AUDIENCE });
+    expect(p.sid).toMatch(/^[0-9a-f-]{36}$/);
+    expect(res.body.expiresIn).toBe(900);
+    expect(res.body).not.toHaveProperty('refreshToken');
     expect(p.exp - p.iat).toBe(900);
     expect(p).not.toHaveProperty('email');
     await me(res.body.accessToken).expect(200);
@@ -89,23 +99,27 @@ describe('Auth y configuración (sin BD)', () => {
 
   it('token firmado con el literal antiguo (10 años) → 401', async () => {
     const old = new JwtService({ secret: 'development-only-secret-change-me' });
-    await me(await old.signAsync({ sub: USER_ID, email: 'a@b.c' }, { ...good, expiresIn: '10y' })).expect(401);
+    await me(await old.signAsync({ sub: USER_ID, sid: SID, email: 'a@b.c' }, { ...good, expiresIn: '10y' })).expect(401);
   });
 
   it('HS512 → 401', async () => {
-    await me(await jwt.signAsync({ sub: USER_ID }, { ...good, algorithm: 'HS512' })).expect(401);
+    await me(await jwt.signAsync({ sub: USER_ID, sid: SID }, { ...good, algorithm: 'HS512' })).expect(401);
   });
 
   it('sin iss/aud → 401', async () => {
-    await me(await jwt.signAsync({ sub: USER_ID }, { expiresIn: '15m' })).expect(401);
+    await me(await jwt.signAsync({ sub: USER_ID, sid: SID }, { expiresIn: '15m' })).expect(401);
+  });
+
+  it('sin sid (token anterior a Auth v2) → 401', async () => {
+    await me(await jwt.signAsync({ sub: USER_ID }, good)).expect(401);
   });
 
   it('sin sub → 401 (QA F-07)', async () => {
-    await me(await jwt.signAsync({}, good)).expect(401);
+    await me(await jwt.signAsync({ sid: SID }, good)).expect(401);
   });
 
   it('sub objeto → 401 (QA F-07)', async () => {
-    await me(await jwt.signAsync({ sub: { not: '' } }, good)).expect(401);
+    await me(await jwt.signAsync({ sub: { not: '' }, sid: SID }, good)).expect(401);
   });
 
   it('sin token → 401', async () => {

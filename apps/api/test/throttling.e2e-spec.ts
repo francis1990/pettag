@@ -3,7 +3,6 @@
 import { Global, INestApplication, Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { Test } from '@nestjs/testing';
-import bcrypt from 'bcryptjs';
 import { randomBytes, randomUUID } from 'node:crypto';
 import request from 'supertest';
 import { App } from 'supertest/types';
@@ -16,6 +15,7 @@ import { AllExceptionsFilter } from '../src/common/filters/all-exceptions.filter
 import { AppThrottlerGuard } from '../src/common/throttling/app-throttler.guard';
 import { buildThrottlerOptions } from '../src/common/throttling/throttler.config';
 import { validateEnv } from '../src/config/env.validation';
+import { PasswordHasher } from '../src/common/crypto/password-hasher';
 import { UsersModule } from '../src/modules/users/users.module';
 import { PrismaService } from '../src/shared/prisma/prisma.service';
 
@@ -35,6 +35,7 @@ const fakePrisma = {
       createdAt: new Date(),
     }),
   },
+  userSession: { create: async () => ({}) },
 };
 
 @Global()
@@ -73,7 +74,11 @@ const login = (app: INestApplication<App>, body: object, ip?: string) => {
 };
 
 beforeAll(async () => {
-  userHash = await bcrypt.hash(PASSWORD, 12);
+  // Hash Argon2id real (mismos parámetros que producción): el usuario existente usa el algoritmo
+  // nuevo, igual que el hash ficticio de los inexistentes.
+  const hasher = new PasswordHasher();
+  userHash = await hasher.hash(PASSWORD);
+  await hasher.onModuleDestroy();
 });
 
 describe('Rate limit de /auth/login (sin BD)', () => {
@@ -226,7 +231,7 @@ describe('/health bajo carga de /auth/login', () => {
     expect(count(429)).toBe(45);
   }, 60_000);
 
-  it('aun sin límite de login, los 50 bcrypt reales no bloquean /health (hash fuera del hilo principal)', async () => {
+  it('aun sin límite de login, las 50 verificaciones Argon2id reales no bloquean /health (threadpool nativo)', async () => {
     const { ms, count } = await floodAndMeasure({ global: 100_000, login: 100_000, register: 3 });
     expect(ms).toBeLessThan(1000);
     expect(count(401)).toBe(50);

@@ -185,6 +185,19 @@ d('Batería QA (PostgreSQL real)', () => {
       expect(res.body.lostStatus.status).toBe('SAFE');
     });
 
+    it('Auth v2/D9: el perfil público nace vacío e inactivo (no copia datos de la mascota)', async () => {
+      const res = await call('PET-PUB', post(validPet({ name: 'Toby', breed: 'beagle' })), 201);
+      expect(res.body.publicProfile).toMatchObject({
+        isActive: false,
+        publicName: null,
+        publicSpecies: null,
+        publicBreed: null,
+        publicDescription: null,
+      });
+      const row = await prisma.petPublicProfile.findUnique({ where: { petId: res.body.id } });
+      expect(row).toMatchObject({ isActive: false, publicName: null, publicSpecies: null });
+    });
+
     it('el alta es atómica: si falla la 3.ª escritura no queda mascota (rollback)', async () => {
       const before = await prisma.pet.count({ where: { ownerId: u.id } });
       const original = prisma.$transaction.bind(prisma) as (fn: (tx: unknown) => unknown) => unknown;
@@ -345,11 +358,12 @@ d('Batería QA (PostgreSQL real)', () => {
       await call('UPD-D2', patch({ birthDate: '2999-01-01' }), 400);
     });
 
-    it('PATCH name/species recortados y sincronizados con el perfil público; mass assignment → 400', async () => {
+    it('PATCH name/species recortados; el perfil público NO se sincroniza (privado por defecto); mass assignment → 400', async () => {
       const res = await call('UPD-07', patch({ name: '  Max ', species: ' cat ' }), 200);
       expect(res.body.name).toBe('Max');
-      expect(res.body.publicProfile.publicName).toBe('Max');
-      expect(res.body.publicProfile.publicSpecies).toBe('cat');
+      expect(res.body.publicProfile.publicName).toBeNull();
+      expect(res.body.publicProfile.publicSpecies).toBeNull();
+      expect(res.body.publicProfile.isActive).toBe(false);
       await call('MA-U', patch({ ownerId: randomUUID() }), 400);
     });
 

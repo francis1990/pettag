@@ -1,0 +1,86 @@
+import { JwtService } from '@nestjs/jwt';
+import { PrismaService } from '../../shared/prisma/prisma.service';
+import { hashRefreshToken, SessionsService } from './sessions.service';
+
+const USER = { id: '3f2b8c1e-9a4d-4e6b-8c1f-2d7a5b9e0c11', email: 'a@b.c', status: 'ACTIVE', deletedAt: null };
+
+function row(over: Record<string, unknown> = {}) {
+  return {
+    id: 'row-1',
+    userId: USER.id,
+    familyId: 'fam-1',
+    refreshTokenHash: hashRefreshToken('rt'),
+    expiresAt: new Date(Date.now() + 60_000),
+    revokedAt: null,
+    rotatedAt: null,
+    userAgent: 'ua',
+    user: USER,
+    ...over,
+  };
+}
+
+function setup(current: unknown, claimedCount = 1) {
+  const create = jest.fn().mockResolvedValue({});
+  const updateMany = jest.fn().mockResolvedValue({ count: 0 });
+  const txUpdateMany = jest.fn().mockResolvedValue({ count: claimedCount });
+  const prisma = {
+    userSession: { findUnique: jest.fn().mockResolvedValue(current), create, updateMany },
+    $transaction: (fn: (tx: unknown) => unknown) =>
+      fn({ userSession: { create, updateMany: txUpdateMany } }),
+  } as unknown as PrismaService;
+  const jwt = { signAsync: jest.fn().mockResolvedValue('jwt') } as unknown as JwtService;
+  return { service: new SessionsService(prisma, jwt), updateMany, txUpdateMany, create };
+}
+
+describe('SessionsService.rotate', () => {
+  it('guarda solo el SHA-256 del refresh (hex de 64)', () => {
+    expect(hashRefreshToken('x')).toMatch(/^[0-9a-f]{64}$/);
+    expect(hashRefreshToken('x')).not.toContain('x'.repeat(2));
+  });
+
+  it('rota: crea la fila siguiente en la misma familia y reclama la actual con un UPDATE condicional', async () => {
+    const { service, txUpdateMany, create, updateMany } = setup(row());
+    const r = await service.rotate('rt');
+    expect(r.ok).toBe(true);
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ familyId: 'fam-1', userId: USER.id }) }),
+    );
+    expect(txUpdateMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: 'row-1', rotatedAt: null, revokedAt: null } }),
+    );
+    expect(updateMany).not.toHaveBeenCalled(); // no revoca nada
+  });
+
+  it('perder la carrera (otra petición reclamó la fila antes) → 401 sin revocar la familia ni borrar la cookie', async () => {
+    const { service, updateMany } = setup(row(), 0);
+    await expect(service.rotate('rt')).resolves.toEqual({ ok: false, reason: 'race', clearCookie: false });
+    expect(updateMany).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['ya rotado', { rotatedAt: new Date() }],
+    ['revocado', { revokedAt: new Date() }],
+  ])('presentar un refresh %s es reutilización: revoca la familia', async (_n, over) => {
+    const { service, updateMany } = setup(row(over));
+    await expect(service.rotate('rt')).resolves.toMatchObject({ ok: false, reason: 'reused' });
+    expect(updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { familyId: 'fam-1', revokedAt: null } }),
+    );
+  });
+
+  it('caducado → 401 sin revocar; desconocido → 401', async () => {
+    const expired = setup(row({ expiresAt: new Date(Date.now() - 1) }));
+    await expect(expired.service.rotate('rt')).resolves.toMatchObject({ ok: false, reason: 'expired' });
+    expect(expired.updateMany).not.toHaveBeenCalled();
+    const unknown = setup(null);
+    await expect(unknown.service.rotate('rt')).resolves.toMatchObject({ ok: false, reason: 'invalid' });
+  });
+
+  it('usuario no activo o borrado → 401 y familia revocada', async () => {
+    for (const user of [{ ...USER, status: 'DISABLED' }, { ...USER, deletedAt: new Date() }]) {
+      const { service, updateMany } = setup(row({ user }));
+      await expect(service.rotate('rt')).resolves.toMatchObject({ ok: false, reason: 'inactive-user' });
+      expect(updateMany).toHaveBeenCalled();
+    }
+  });
+});

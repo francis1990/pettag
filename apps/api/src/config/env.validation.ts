@@ -58,6 +58,21 @@ export const THROTTLE_ENV_VARS = [
   'THROTTLE_REGISTER_LIMIT',
 ] as const;
 
+/** Origen por defecto fuera de producción (servidor de desarrollo de Vite). */
+export const DEFAULT_DEV_CORS_ORIGIN = 'http://localhost:5173';
+
+/**
+ * Lista de orígenes permitidos (CORS y comprobación de Origin en /auth/refresh y /auth/logout).
+ * En producción CORS_ORIGINS es obligatorio (validateEnv); fuera de ella se usa el de Vite.
+ */
+export function parseCorsOrigins(raw: unknown): string[] {
+  const value = typeof raw === 'string' && raw.trim() !== '' ? raw : DEFAULT_DEV_CORS_ORIGIN;
+  return value
+    .split(',')
+    .map((o) => o.trim())
+    .filter(Boolean);
+}
+
 function isLocalOrigin(origin: string): boolean {
   try {
     const host = new URL(origin).hostname.toLowerCase();

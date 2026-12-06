@@ -1,32 +1,39 @@
 import { Prisma } from '../../../generated/prisma/client';
 import { ConflictException, Injectable, UnauthorizedException } from '@nestjs/common';
-import { JwtService } from '@nestjs/jwt';
-import { PasswordHasher } from '../../common/crypto/password-hasher';
+import { DUMMY_PASSWORD_HASH, PasswordHasher } from '../../common/crypto/password-hasher';
 import { PrismaService } from '../../shared/prisma/prisma.service';
 import { RegisterDto } from './dto/register.dto';
 import { LoginDto } from './dto/login.dto';
+import { ACCESS_TOKEN_TTL_SECONDS } from './auth.constants';
+import { SessionsService } from './sessions.service';
 
-const BCRYPT_COST = 12;
-// Hash bcrypt (coste 12) de un valor aleatorio descartado. Se compara contra él cuando el
-// usuario no existe para que login tarde lo mismo exista o no el email (QA F-06).
-const DUMMY_PASSWORD_HASH = '$2b$12$Jh4efdmH9MOlqmvM65SdNe4DI38l0lWSgcxUrwV9lvU1xwRoxf3ma';
+/** Resultado interno de login/registro: el refresh va a la cookie, nunca al cuerpo. */
+export interface AuthResult {
+  body: {
+    user: { id: string; email: string; status: string; createdAt?: Date };
+    accessToken: string;
+    expiresIn: number;
+  };
+  refreshToken: string;
+  refreshExpiresAt: Date;
+}
 
 @Injectable()
 export class UsersService {
   constructor(
     private readonly prisma: PrismaService,
-    private readonly jwt: JwtService,
+    private readonly sessions: SessionsService,
     private readonly hasher: PasswordHasher,
   ) {}
 
-  async register(dto: RegisterDto) {
+  async register(dto: RegisterDto, userAgent?: unknown): Promise<AuthResult> {
     const email = dto.email.trim().toLowerCase();
     const existing = await this.prisma.user.findUnique({ where: { email } });
     if (existing) {
       throw this.emailTaken();
     }
 
-    const passwordHash = await this.hasher.hash(dto.password, BCRYPT_COST);
+    const passwordHash = await this.hasher.hash(dto.password);
     let user;
     try {
       user = await this.prisma.user.create({
@@ -45,18 +52,15 @@ export class UsersService {
       throw error;
     }
 
-    return {
-      user,
-      accessToken: await this.createAccessToken(user.id),
-    };
+    return this.issue(user, userAgent);
   }
 
-  async login(dto: LoginDto) {
+  async login(dto: LoginDto, userAgent?: unknown): Promise<AuthResult> {
     const email = dto.email.trim().toLowerCase();
     const user = await this.prisma.user.findUnique({ where: { email } });
 
-    // Siempre se hace una comparación bcrypt (real o ficticia) antes de decidir.
-    const valid = await this.hasher.compare(
+    // Siempre se verifica un hash (real o el ficticio Argon2id) antes de decidir.
+    const { valid, needsRehash } = await this.hasher.verify(
       dto.password,
       user?.passwordHash ?? DUMMY_PASSWORD_HASH,
     );
@@ -64,9 +68,28 @@ export class UsersService {
       throw this.invalidCredentials();
     }
 
+    if (needsRehash) {
+      // Rehash progresivo bcrypt -> Argon2id con la contraseña recién verificada. Condicionado al
+      // hash leído: si otro login concurrente ya lo cambió, no se pisa.
+      const passwordHash = await this.hasher.hash(dto.password);
+      await this.prisma.user.updateMany({
+        where: { id: user.id, passwordHash: user.passwordHash },
+        data: { passwordHash },
+      });
+    }
+
+    return this.issue({ id: user.id, email: user.email, status: user.status }, userAgent);
+  }
+
+  private async issue(
+    user: AuthResult['body']['user'],
+    userAgent: unknown,
+  ): Promise<AuthResult> {
+    const session = await this.sessions.start(user.id, userAgent);
     return {
-      user: { id: user.id, email: user.email, status: user.status },
-      accessToken: await this.createAccessToken(user.id),
+      body: { user, accessToken: session.accessToken, expiresIn: ACCESS_TOKEN_TTL_SECONDS },
+      refreshToken: session.refreshToken,
+      refreshExpiresAt: session.refreshExpiresAt,
     };
   }
 
@@ -79,10 +102,5 @@ export class UsersService {
       code: 'EMAIL_ALREADY_REGISTERED',
       message: 'Email is already registered',
     });
-  }
-
-  private createAccessToken(id: string) {
-    // Solo `sub`: el email no viaja en el token.
-    return this.jwt.signAsync({ sub: id });
   }
 }

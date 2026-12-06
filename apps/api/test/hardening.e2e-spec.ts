@@ -25,6 +25,7 @@ const fakePrisma = {
       createdAt: new Date(),
     }),
   },
+  userSession: { create: async () => ({}) },
 };
 @Global()
 @Module({ providers: [{ provide: PrismaService, useValue: fakePrisma }], exports: [PrismaService] })
@@ -55,34 +56,37 @@ describe('Endurecimiento de entrada (sin BD)', () => {
   });
   afterAll(async () => app?.close());
 
-  describe('S8: contraseña ≤ 72 bytes UTF-8 (registro y login)', () => {
+  describe('S8 (Auth v2): contraseña ≤ 256 bytes UTF-8 (registro y login)', () => {
     const pw = (bytes: number, ch = 'a') => base + ch.repeat(bytes - 4);
+    const TOO_LONG = 'password must not exceed 256 bytes (UTF-8)';
 
-    it('72 bytes exactos pasan; 73 dan 400 con mensaje fijo, en registro y login', async () => {
-      await api().post('/api/v1/auth/register').send({ email: email(), password: pw(72) }).expect(201);
-      const reg = await api().post('/api/v1/auth/register').send({ email: email(), password: pw(73) }).expect(400);
+    it('73..256 bytes ya pasan (Argon2id no trunca); 257 dan 400 con mensaje fijo', async () => {
+      await api().post('/api/v1/auth/register').send({ email: email(), password: pw(73) }).expect(201);
+      await api().post('/api/v1/auth/register').send({ email: email(), password: pw(256) }).expect(201);
+      const reg = await api().post('/api/v1/auth/register').send({ email: email(), password: pw(257) }).expect(400);
       expect(reg.body.code).toBe('VALIDATION_ERROR');
-      expect(reg.body.details.errors).toContain('password must not exceed 72 bytes (UTF-8)');
-      await api().post('/api/v1/auth/login').send({ email: email(), password: pw(72) }).expect(401);
-      const log = await api().post('/api/v1/auth/login').send({ email: email(), password: pw(73) }).expect(400);
-      expect(log.body.details.errors).toContain('password must not exceed 72 bytes (UTF-8)');
+      expect(reg.body.details.errors).toContain(TOO_LONG);
+      await api().post('/api/v1/auth/login').send({ email: email(), password: pw(256) }).expect(401);
+      const log = await api().post('/api/v1/auth/login').send({ email: email(), password: pw(257) }).expect(400);
+      expect(log.body.details.errors).toContain(TOO_LONG);
     });
 
-    it('cuenta bytes y no caracteres: 40 "ñ" (80 bytes) → 400; 34 "ñ" (68 bytes) → 201; emoji de 4 bytes', async () => {
-      const long = base + 'ñ'.repeat(40); // 4 + 80 bytes, 44 caracteres (cabe en MaxLength 72)
-      expect(long.length).toBeLessThanOrEqual(72);
+    it('cuenta bytes y no caracteres: 40 "ñ" (84 bytes) ahora pasa; 128 "ñ" (260 bytes) → 400; emoji', async () => {
+      const long = base + 'ñ'.repeat(40);
       expect(Buffer.byteLength(long)).toBe(84);
-      await api().post('/api/v1/auth/register').send({ email: email(), password: long }).expect(400);
-      await api().post('/api/v1/auth/login').send({ email: email(), password: long }).expect(400);
-      await api().post('/api/v1/auth/register').send({ email: email(), password: base + 'ñ'.repeat(32) }).expect(201);
-      const emoji = base + '🐶'.repeat(17); // 4 + 68 = 72 bytes
-      expect(Buffer.byteLength(emoji)).toBe(72);
+      await api().post('/api/v1/auth/register').send({ email: email(), password: long }).expect(201);
+      await api().post('/api/v1/auth/login').send({ email: email(), password: long }).expect(401);
+      const tooLong = base + 'ñ'.repeat(128); // 132 caracteres, 260 bytes
+      await api().post('/api/v1/auth/register').send({ email: email(), password: tooLong }).expect(400);
+      await api().post('/api/v1/auth/login').send({ email: email(), password: tooLong }).expect(400);
+      const emoji = base + '🐶'.repeat(63); // 4 + 252 = 256 bytes
+      expect(Buffer.byteLength(emoji)).toBe(256);
       await api().post('/api/v1/auth/register').send({ email: email(), password: emoji }).expect(201);
       await api().post('/api/v1/auth/register').send({ email: email(), password: emoji + 'a' }).expect(400);
     });
 
     it('la respuesta 400 no refleja la contraseña', async () => {
-      const secret = `${base}${'Zz'.repeat(40)}`;
+      const secret = `${base}${'Zz'.repeat(130)}`;
       const res = await api().post('/api/v1/auth/register').send({ email: email(), password: secret }).expect(400);
       expect(JSON.stringify(res.body)).not.toContain('ZzZz');
     });
