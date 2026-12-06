@@ -90,6 +90,15 @@ describe('validateEnv: TRUST_PROXY y límites del throttler', () => {
     }
   });
 
+  it('SESSION_CLEANUP_ENABLED: solo true o false (por defecto, activada)', () => {
+    for (const v of ['true', 'false', 'TRUE', ' false ', '']) {
+      expect(() => validateEnv({ ...valid, SESSION_CLEANUP_ENABLED: v })).not.toThrow();
+    }
+    for (const v of ['0', '1', 'yes', 'off', 'falso']) {
+      expect(() => validateEnv({ ...valid, SESSION_CLEANUP_ENABLED: v })).toThrow(/SESSION_CLEANUP_ENABLED/);
+    }
+  });
+
   it('B5 / N-09: valida también THROTTLE_LOGIN_IP_LIMIT, THROTTLE_LOGIN_EMAIL_LIMIT y THROTTLE_SESSION_LIMIT', () => {
     const names = ['THROTTLE_LOGIN_IP_LIMIT', 'THROTTLE_LOGIN_EMAIL_LIMIT', 'THROTTLE_SESSION_LIMIT'];
     for (const name of names) {

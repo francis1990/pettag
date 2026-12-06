@@ -40,6 +40,21 @@ export function parseTrustProxy(value: unknown): number | null {
   return hops <= MAX_TRUST_PROXY_HOPS ? hops : null;
 }
 
+/**
+ * Interruptor true/false (sin distinguir mayúsculas). undefined si no está definido; null si el
+ * valor no es válido (validateEnv lo rechaza al arrancar).
+ */
+export function parseFlag(value: unknown): boolean | undefined | null {
+  if (value === undefined || value === null || (typeof value === 'string' && value.trim() === '')) {
+    return undefined;
+  }
+  if (typeof value !== 'string') return null;
+  const v = value.trim().toLowerCase();
+  if (v === 'true') return true;
+  if (v === 'false') return false;
+  return null;
+}
+
 const MAX_THROTTLE_LIMIT = 100_000;
 
 /** Entero positivo opcional; devuelve null si está definido pero es inválido. */
@@ -156,6 +171,9 @@ export function validateEnv(config: Record<string, unknown>): Record<string, unk
     errors.push(
       `TRUST_PROXY debe ser un entero entre 0 y ${MAX_TRUST_PROXY_HOPS} (saltos de proxy de confianza; 0 = desactivado)`,
     );
+  }
+  if (parseFlag(config.SESSION_CLEANUP_ENABLED) === null) {
+    errors.push('SESSION_CLEANUP_ENABLED debe ser true o false (limpieza diaria de user_sessions)');
   }
   for (const name of THROTTLE_ENV_VARS) {
     if (parseLimit(config[name]) === null) {

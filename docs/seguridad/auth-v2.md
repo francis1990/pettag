@@ -137,9 +137,31 @@ La reversión es de código y BD a la vez: la API anterior no entiende el esquem
 
 **Lo que no se revierte:** los hashes ya convertidos a `$argon2id$`. La API anterior (bcryptjs) no los verifica, así que esos usuarios no podrían entrar. Para volver atrás después de logins reales, hace falta una versión intermedia que verifique Argon2id y bcrypt sin rehashear, o restaurar la copia de seguridad del paso 1 (perdiendo lo escrito después).
 
-## 7. Pendientes
+## 7. Conservación de las sesiones (para la política de privacidad)
 
-- Limpieza periódica de `user_sessions` (filas caducadas, rotadas o revocadas con más de N días). Hoy crecen sin límite: una fila por login y otra por refresh.
+Qué se guarda por sesión (`user_sessions`, una fila por login y otra por cada refresh): el usuario, el SHA-256 del refresh (nunca el token), las fechas (creación, caducidad, rotación, último uso, revocación) y el `User-Agent` del navegador (como mucho 256 caracteres, sin caracteres de control). No se guarda la IP (`ipHash` no se usa).
+
+**Plazo de conservación:**
+
+- Mientras la sesión está viva: como mucho **30 días desde el inicio de sesión** (B1), o 14 días sin usarla.
+- Una tarea diaria dentro de la API (`SessionsCleanupService`) borra las filas **caducadas hace más de 1 día** y las **revocadas hace más de 30 días** (cierre de sesión, reutilización, usuario dado de baja). Nunca borra filas de una familia todavía viva, porque hacen falta para detectar la reutilización de un refresh robado.
+- Resultado: ninguna fila dura más de **32 días desde el inicio de sesión** (30 de vida máxima + 1 de margen + hasta 1 día hasta la siguiente pasada). Si se borra la cuenta (borrado físico), sus sesiones se borran en el acto (cascada).
+
+Texto propuesto para la política de privacidad: «Guardamos un registro técnico de cada sesión (fechas y tipo de navegador, sin la dirección IP) para mantenerte conectado y detectar usos indebidos. Se borra automáticamente como máximo 32 días después de iniciar la sesión.»
+
+Funcionamiento: primera pasada 1 minuto después de arrancar y luego cada 24 h (`setInterval` con `unref`, sin dependencias nuevas); no se solapan dos pasadas en la misma instancia; un fallo se registra en el log (sin datos de las filas) y se reintenta en la pasada siguiente. Con varias instancias, cada una ejecuta la suya (el `DELETE` es idempotente). Se desactiva con `SESSION_CLEANUP_ENABLED=false` (solo `true` o `false`; se valida al arrancar). Si se desactiva, hay que ejecutar el mismo borrado por otra vía (cron de BD) para cumplir el plazo:
+
+```sql
+DELETE FROM "user_sessions" s
+WHERE (s."expiresAt" < (now() AT TIME ZONE 'UTC') - INTERVAL '1 day'
+       OR s."revokedAt" < (now() AT TIME ZONE 'UTC') - INTERVAL '30 days')
+  AND NOT EXISTS (SELECT 1 FROM "user_sessions" l
+                  WHERE l."familyId" = s."familyId" AND l."revokedAt" IS NULL
+                    AND l."rotatedAt" IS NULL AND l."expiresAt" > (now() AT TIME ZONE 'UTC'));
+```
+
+## 8. Pendientes
+
 - Cambio y recuperación de contraseña. Al implementarlos hay que revocar todas las familias del usuario y rehashear las cuentas bcrypt de más de 72 bytes.
 - «Cerrar todas las sesiones» y una lista de sesiones para el usuario (`userAgent` ya se guarda; `ipHash` sigue sin usarse).
 - Prueba en navegador real (Playwright no está instalado en el proyecto). Hoy está cubierta con las pruebas de `apps/web/tests` y con una prueba integrada de la clase `Session` contra la API real.

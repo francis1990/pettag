@@ -9,6 +9,7 @@ import { UsersController } from './users.controller';
 import { UsersMeController } from './users-me.controller';
 import { UsersService } from './users.service';
 import { SessionsService } from './sessions.service';
+import { SessionsCleanupService } from './sessions-cleanup.service';
 
 @Module({
   imports: [
@@ -33,7 +34,14 @@ import { SessionsService } from './sessions.service';
     }),
   ],
   controllers: [UsersController, UsersMeController],
-  providers: [UsersService, SessionsService, JwtAuthGuard, AllowedOriginGuard, PasswordHasher],
+  providers: [
+    UsersService,
+    SessionsService,
+    SessionsCleanupService,
+    JwtAuthGuard,
+    AllowedOriginGuard,
+    PasswordHasher,
+  ],
   exports: [UsersService, JwtAuthGuard, JwtModule],
 })
 export class UsersModule {}
