@@ -1,17 +1,18 @@
 import helmet from 'helmet';
 import { NestFactory } from '@nestjs/core';
+import type { NestExpressApplication } from '@nestjs/platform-express';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { AppModule } from './app.module';
-import { configureApp } from './app.setup';
+import { APP_OPTIONS, configureApp } from './app.setup';
+import { ConfigService } from '@nestjs/config';
+import { parseCorsOrigins } from './config/env.validation';
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule);
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, APP_OPTIONS);
 
   app.use(helmet());
   app.enableCors({
-    origin: (process.env.CORS_ORIGINS ?? 'http://localhost:5173')
-      .split(',')
-      .map((origin) => origin.trim()),
+    origin: parseCorsOrigins(app.get(ConfigService).get('CORS_ORIGINS')),
     credentials: true,
   });
   configureApp(app);

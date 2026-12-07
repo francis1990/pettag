@@ -48,17 +48,26 @@ model User {
 }
 
 model UserSession {
-  id             String   @id @default(uuid())
-  userId         String
-  refreshTokenHash String
-  expiresAt      DateTime
-  revokedAt      DateTime?
-  userAgent      String?
-  ipHash         String?
-  createdAt      DateTime @default(now())
-  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  // Una fila por refresh token emitido. Las rotaciones de un mismo login comparten familyId;
+  // el `sid` del access token es el id de la fila con la que se emitió.
+  id               String        @id @default(uuid())
+  userId           String
+  familyId         String
+  refreshTokenHash String        @unique // SHA-256 (hex) del refresh opaco; nunca el token
+  expiresAt        DateTime
+  revokedAt        DateTime?
+  rotatedAt        DateTime?     // cuándo se canjeó por el siguiente token de la familia
+  replacedById     String?       @unique
+  lastUsedAt       DateTime?
+  userAgent        String?
+  ipHash           String?
+  createdAt        DateTime      @default(now())
+  user             User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  replacedBy       UserSession?  @relation("SessionRotation", fields: [replacedById], references: [id], onDelete: SetNull)
+  replaces         UserSession?  @relation("SessionRotation")
 
   @@index([userId])
+  @@index([familyId])
   @@index([expiresAt])
   @@map("user_sessions")
 }
@@ -91,8 +100,10 @@ model Pet {
 
 model PetPublicProfile {
   petId             String   @id
-  publicName        String
-  publicSpecies     String
+  // Privado por defecto: el perfil se crea vacío e inactivo y solo el dueño lo activa.
+  isActive          Boolean  @default(false)
+  publicName        String?
+  publicSpecies     String?
   publicBreed       String?
   publicDescription String?
   publicCharacteristics String?

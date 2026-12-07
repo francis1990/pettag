@@ -30,6 +30,9 @@ jobs:
       - name: Build Web
         run: npm --prefix apps/web run build
 
+      - name: Test Web
+        run: npm --prefix apps/web run test
+
       - name: Lint API
         run: npm --prefix apps/api run lint
 
@@ -39,6 +42,6 @@ jobs:
       - name: E2E API
         run: npm --prefix apps/api run test:e2e
         env:
-          # Valor ficticio: el e2e no abre conexion a BD
+          # Valores ficticios solo de CI (publicos en el repo): el e2e no abre conexion a BD
           DATABASE_URL: postgresql://ci:ci@127.0.0.1:1/ci
-          JWT_SECRET: ci-only-fictitious-jwt-secret-0123456789abcdef
+          JWT_SECRET: a6e31cab3fd2627a917bf8c3ce14febf504c1c22a303e374

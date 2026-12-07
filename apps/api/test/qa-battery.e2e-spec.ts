@@ -9,9 +9,22 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import request from 'supertest';
 import { App } from 'supertest/types';
 import { AppModule } from '../src/app.module';
-import { configureApp } from '../src/app.setup';
+import { APP_OPTIONS, configureApp } from '../src/app.setup';
+import { DEFAULT_DEV_CORS_ORIGIN } from '../src/config/env.validation';
 import { JWT_AUDIENCE, JWT_ISSUER } from '../src/modules/users/auth.constants';
 import { PrismaService } from '../src/shared/prisma/prisma.service';
+
+/** Origen permitido por defecto (CORS_ORIGINS sin definir): todo /auth exige Origin (M1). */
+const ORIGIN = DEFAULT_DEV_CORS_ORIGIN;
+
+// La batería hace cientos de peticiones desde una sola IP: se suben los límites del throttler
+// (el comportamiento de rate limit se prueba en throttling.e2e-spec.ts con los límites reales).
+process.env.THROTTLE_GLOBAL_LIMIT = '100000';
+process.env.THROTTLE_LOGIN_LIMIT = '100000';
+process.env.THROTTLE_REGISTER_LIMIT = '100000';
+process.env.THROTTLE_LOGIN_IP_LIMIT = '100000';
+process.env.THROTTLE_LOGIN_EMAIL_LIMIT = '100000';
+process.env.THROTTLE_SESSION_LIMIT = '100000';
 
 const enabled = process.env.E2E_DB === '1';
 const d = enabled ? describe : describe.skip;
@@ -29,7 +42,7 @@ d('Batería QA (PostgreSQL real)', () => {
   const record = (id: string, status: number) => statuses.push({ id, status });
 
   async function register(email = newEmail(), password = newPassword()) {
-    const res = await api().post('/api/v1/auth/register').send({ email, password });
+    const res = await api().post('/api/v1/auth/register').set('Origin', ORIGIN).send({ email, password });
     record('register', res.status);
     expect(res.status).toBe(201);
     return { email, password, id: res.body.user.id as string, token: res.body.accessToken as string };
@@ -52,7 +65,7 @@ d('Batería QA (PostgreSQL real)', () => {
 
   beforeAll(async () => {
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
-    app = moduleRef.createNestApplication();
+    app = moduleRef.createNestApplication(APP_OPTIONS);
     configureApp(app);
     await app.init();
     prisma = app.get(PrismaService);
@@ -70,7 +83,7 @@ d('Batería QA (PostgreSQL real)', () => {
       const cases: [() => request.Test, number][] = [
         [() => api().get('/api/v1/users/me'), 401],
         [() => api().get('/api/v1/no-existe'), 404],
-        [() => api().post('/api/v1/auth/login').send({ email: 'x' }), 400],
+        [() => api().post('/api/v1/auth/login').set('Origin', ORIGIN).send({ email: 'x' }), 400],
       ];
       for (const [req, status] of cases) {
         const res = await call('fmt', req(), status);
@@ -89,7 +102,7 @@ d('Batería QA (PostgreSQL real)', () => {
       const email = newEmail();
       const password = newPassword();
       const results = await Promise.all(
-        Array.from({ length: 8 }, () => api().post('/api/v1/auth/register').send({ email, password })),
+        Array.from({ length: 8 }, () => api().post('/api/v1/auth/register').set('Origin', ORIGIN).send({ email, password })),
       );
       results.forEach((r) => record('REG-24', r.status));
       expect(results.filter((r) => r.status === 201)).toHaveLength(1);
@@ -99,21 +112,21 @@ d('Batería QA (PostgreSQL real)', () => {
 
     it('REG-03/04: duplicado exacto o en mayúsculas → 409', async () => {
       const u = await register();
-      await call('REG-03', api().post('/api/v1/auth/register').send({ email: u.email, password: newPassword() }), 409);
-      await call('REG-04', api().post('/api/v1/auth/register').send({ email: u.email.toUpperCase(), password: newPassword() }), 409);
+      await call('REG-03', api().post('/api/v1/auth/register').set('Origin', ORIGIN).send({ email: u.email, password: newPassword() }), 409);
+      await call('REG-04', api().post('/api/v1/auth/register').set('Origin', ORIGIN).send({ email: u.email.toUpperCase(), password: newPassword() }), 409);
     });
 
     it('NUL en email o contraseña → 400', async () => {
-      await call('REG-NUL-a', api().post('/api/v1/auth/register').send({ email: 'a\u0000@example.test', password: newPassword() }), 400);
-      await call('REG-NUL-b', api().post('/api/v1/auth/register').send({ email: newEmail(), password: `${newPassword()}\u0000` }), 400);
-      await call('LOG-NUL', api().post('/api/v1/auth/login').send({ email: newEmail(), password: 'a\u0000b' }), 400);
+      await call('REG-NUL-a', api().post('/api/v1/auth/register').set('Origin', ORIGIN).send({ email: 'a\u0000@example.test', password: newPassword() }), 400);
+      await call('REG-NUL-b', api().post('/api/v1/auth/register').set('Origin', ORIGIN).send({ email: newEmail(), password: `${newPassword()}\u0000` }), 400);
+      await call('LOG-NUL', api().post('/api/v1/auth/login').set('Origin', ORIGIN).send({ email: newEmail(), password: 'a\u0000b' }), 400);
     });
 
     it('REG-15/16/19/34-36: JSON roto, text/plain, mass assignment, cuerpo enorme', async () => {
-      await call('REG-15', api().post('/api/v1/auth/register').set('Content-Type', 'application/json').send('{"email":'), 400);
-      await call('REG-16', api().post('/api/v1/auth/register').set('Content-Type', 'text/plain').send('hola'), 400);
-      await call('REG-19', api().post('/api/v1/auth/register').send({ email: newEmail(), password: newPassword(), role: 'ADMIN', status: 'ACTIVE' }), 400);
-      await call('VAL-36', api().post('/api/v1/auth/register').send({ email: newEmail(), password: newPassword(), x: 'a'.repeat(2_000_000) }), 413);
+      await call('REG-15', api().post('/api/v1/auth/register').set('Origin', ORIGIN).set('Content-Type', 'application/json').send('{"email":'), 400);
+      await call('REG-16', api().post('/api/v1/auth/register').set('Origin', ORIGIN).set('Content-Type', 'text/plain').send('hola'), 415);
+      await call('REG-19', api().post('/api/v1/auth/register').set('Origin', ORIGIN).send({ email: newEmail(), password: newPassword(), role: 'ADMIN', status: 'ACTIVE' }), 400);
+      await call('VAL-36', api().post('/api/v1/auth/register').set('Origin', ORIGIN).send({ email: newEmail(), password: newPassword(), x: 'a'.repeat(2_000_000) }), 413);
     });
   });
 
@@ -177,6 +190,19 @@ d('Batería QA (PostgreSQL real)', () => {
       expect(res.body.ownerId).toBe(u.id);
       expect(res.body.publicProfile.petId).toBe(res.body.id);
       expect(res.body.lostStatus.status).toBe('SAFE');
+    });
+
+    it('Auth v2/D9: el perfil público nace vacío e inactivo (no copia datos de la mascota)', async () => {
+      const res = await call('PET-PUB', post(validPet({ name: 'Toby', breed: 'beagle' })), 201);
+      expect(res.body.publicProfile).toMatchObject({
+        isActive: false,
+        publicName: null,
+        publicSpecies: null,
+        publicBreed: null,
+        publicDescription: null,
+      });
+      const row = await prisma.petPublicProfile.findUnique({ where: { petId: res.body.id } });
+      expect(row).toMatchObject({ isActive: false, publicName: null, publicSpecies: null });
     });
 
     it('el alta es atómica: si falla la 3.ª escritura no queda mascota (rollback)', async () => {
@@ -339,11 +365,12 @@ d('Batería QA (PostgreSQL real)', () => {
       await call('UPD-D2', patch({ birthDate: '2999-01-01' }), 400);
     });
 
-    it('PATCH name/species recortados y sincronizados con el perfil público; mass assignment → 400', async () => {
+    it('PATCH name/species recortados; el perfil público NO se sincroniza (privado por defecto); mass assignment → 400', async () => {
       const res = await call('UPD-07', patch({ name: '  Max ', species: ' cat ' }), 200);
       expect(res.body.name).toBe('Max');
-      expect(res.body.publicProfile.publicName).toBe('Max');
-      expect(res.body.publicProfile.publicSpecies).toBe('cat');
+      expect(res.body.publicProfile.publicName).toBeNull();
+      expect(res.body.publicProfile.publicSpecies).toBeNull();
+      expect(res.body.publicProfile.isActive).toBe(false);
       await call('MA-U', patch({ ownerId: randomUUID() }), 400);
     });
 
@@ -352,6 +379,100 @@ d('Batería QA (PostgreSQL real)', () => {
       await call('DEL-02', api().delete(`/api/v1/pets/${petId}`).set(auth(u.token)), 404);
       await call('DEL-03', api().get(`/api/v1/pets/${petId}`).set(auth(u.token)), 404);
       await call('DEL-04', patch({ name: 'x' }), 404);
+    });
+  });
+
+  describe('Hallazgos de QA sobre lotes 1-3 (N-01..N-04)', () => {
+    let u: Awaited<ReturnType<typeof register>>;
+    let petId: string;
+    beforeAll(async () => {
+      u = await register();
+      const res = await api()
+        .post('/api/v1/pets')
+        .set(auth(u.token))
+        .send(validPet({ birthDate: '2020-01-01', weightKg: 12.5, color: 'negro' }));
+      petId = res.body.id;
+    });
+    const patch = (body: unknown) =>
+      api().patch(`/api/v1/pets/${petId}`).set(auth(u.token)).send(body as object);
+
+    it('N-01: "" (o solo espacios) en birthDate y weightKg vacía el campo, como null', async () => {
+      const res = await call('N-01', patch({ birthDate: '', weightKg: '' }), 200);
+      expect(res.body.birthDate).toBeNull();
+      expect(res.body.weightKg).toBeNull();
+      await patch({ birthDate: '2020-01-01', weightKg: 3 }).expect(200);
+      const res2 = await call('N-01b', patch({ birthDate: '  ', weightKg: '  ' }), 200);
+      expect(res2.body.birthDate).toBeNull();
+      expect(res2.body.weightKg).toBeNull();
+    });
+
+    it('N-01: los valores inválidos siguen dando 400 (no se cuela basura como vacío)', async () => {
+      await call('N-01c', patch({ weightKg: 'abc' }), 400);
+      await call('N-01d', patch({ birthDate: 'no-es-fecha' }), 400);
+      await call('N-01e', patch({ weightKg: [] }), 400);
+    });
+
+    it('N-01: en el alta "" en birthDate/weightKg sigue siendo 400 (F-08); solo PATCH vacía', async () => {
+      await call('N-01f', api().post('/api/v1/pets').set(auth(u.token)).send(validPet({ birthDate: '' })), 400);
+      await call('N-01g', api().post('/api/v1/pets').set(auth(u.token)).send(validPet({ weightKg: '' })), 400);
+    });
+
+    it('N-02: surrogates sueltos y controles → 400 en alta y PATCH; \n, \t, emoji y ñ pasan', async () => {
+      for (const [id, bad] of [
+        ['lone-high', 'a\ud800'],
+        ['lone-low', '\udc00b'],
+        ['high-high', '\ud83d\ud83d'],
+        ['ctl-01', 'a\u0001'],
+        ['ctl-1f', 'a\u001f'],
+        ['ctl-7f', 'a\u007f'],
+        ['ctl-c1', 'a\u0085'],
+        ['ctl-cr', 'a\r'],
+        ['ctl-esc', 'a\u001b[31m'],
+      ] as const) {
+        await call(`N-02-${id}`, api().post('/api/v1/pets').set(auth(u.token)).send(validPet({ name: bad })), 400);
+        await call(`N-02-${id}-p`, patch({ description: bad }), 400);
+      }
+      await call('N-02-key', api().post('/api/v1/pets').set(auth(u.token)).send({ ...validPet(), ['a\u0001']: 1 }), 400);
+      const ok = await call(
+        'N-02-ok',
+        patch({ description: 'línea 1\n\tlínea 2 🐶 ñ', name: 'Ñandú 🦤' }),
+        200,
+      );
+      expect(ok.body.description).toBe('línea 1\n\tlínea 2 🐶 ñ');
+      expect(ok.body.name).toBe('Ñandú 🦤');
+    });
+
+    it('N-02: también en registro y login (email/contraseña)', async () => {
+      await call('N-02-reg', api().post('/api/v1/auth/register').set('Origin', ORIGIN).send({ email: newEmail(), password: `${newPassword()}\u0007` }), 400);
+      await call('N-02-log', api().post('/api/v1/auth/login').set('Origin', ORIGIN).send({ email: newEmail(), password: 'a\ud800b' }), 400);
+    });
+
+    it('N-03: NUL, control o surrogate suelto en la query string → 400 (en cualquier ruta)', async () => {
+      await call('N-03', api().get('/api/v1/pets?x=%00').set(auth(u.token)), 400);
+      await call('N-03b', api().get('/api/v1/pets?a%00b=1').set(auth(u.token)), 400);
+      await call('N-03c', api().get('/api/v1/pets?x=%01').set(auth(u.token)), 400);
+      await call('N-03d', api().get('/api/v1/health?x=%00'), 400);
+      await call('N-03e', api().get('/api/v1/pets?x[y]=%00').set(auth(u.token)), 400);
+      await call('N-03ok', api().get('/api/v1/pets?x=hola%20%F0%9F%90%B6').set(auth(u.token)), 200);
+    });
+
+    it('N-B: parámetro mal codificado y UUID inválido → 400 con mensaje fijo / propio, sin eco', async () => {
+      const bad = await call('N-B-param', api().get('/api/v1/pets/%E0%A4%A').set(auth(u.token)), 400);
+      expect(bad.body.message).toBe('Solicitud mal formada.');
+      const uuid = await call('N-B-uuid', api().get('/api/v1/pets/no-es-uuid').set(auth(u.token)), 400);
+      expect(uuid.body.code).toBe('INVALID_UUID');
+      expect(JSON.stringify(uuid.body)).not.toContain('no-es-uuid');
+    });
+
+    it('N-04: un UUID en mayúsculas se normaliza a minúsculas (200), no 404', async () => {
+      const upper = petId.toUpperCase();
+      expect(upper).not.toBe(petId);
+      await call('N-04-get', api().get(`/api/v1/pets/${upper}`).set(auth(u.token)), 200);
+      const res = await call('N-04-patch', api().patch(`/api/v1/pets/${upper}`).set(auth(u.token)).send({ color: 'gris' }), 200);
+      expect(res.body.id).toBe(petId);
+      await call('N-04-bad', api().get('/api/v1/pets/ZZZZ').set(auth(u.token)), 400);
+      await call('N-04-del', api().delete(`/api/v1/pets/${upper}`).set(auth(u.token)), 200);
+      await call('N-04-gone', api().get(`/api/v1/pets/${petId}`).set(auth(u.token)), 404);
     });
   });
 
@@ -376,10 +497,10 @@ d('Batería QA (PostgreSQL real)', () => {
   describe('Login (LOG-*)', () => {
     it('LOG-01/02/12/13: correcto, erróneo, borrado y deshabilitado', async () => {
       const u = await register();
-      await call('LOG-01', api().post('/api/v1/auth/login').send({ email: u.email, password: u.password }), 201);
-      await call('LOG-02', api().post('/api/v1/auth/login').send({ email: u.email, password: 'Incorrecta-123456' }), 401);
+      await call('LOG-01', api().post('/api/v1/auth/login').set('Origin', ORIGIN).send({ email: u.email, password: u.password }), 201);
+      await call('LOG-02', api().post('/api/v1/auth/login').set('Origin', ORIGIN).send({ email: u.email, password: 'Incorrecta-123456' }), 401);
       await prisma.user.update({ where: { id: u.id }, data: { status: 'DISABLED' } });
-      await call('LOG-13', api().post('/api/v1/auth/login').send({ email: u.email, password: u.password }), 401);
+      await call('LOG-13', api().post('/api/v1/auth/login').set('Origin', ORIGIN).send({ email: u.email, password: u.password }), 401);
     });
   });
 });

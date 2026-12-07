@@ -1,6 +1,10 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
-import { api, type Pet } from '../services/api'
+import { useRouter } from 'vue-router'
+import { api, session, type Pet } from '../services/api'
+
+const router = useRouter()
+const userEmail = session.currentUser?.email ?? ''
 
 const pets = ref<Pet[]>([])
 const name = ref('')
@@ -26,12 +30,27 @@ async function createPet() {
   }
 }
 
+async function logout() {
+  await api.logout()
+  await router.replace('/login')
+}
+
 onMounted(load)
 </script>
 
 <template>
-  <main class="mx-auto max-w-4xl px-6 py-10">
-    <h1 class="text-3xl font-semibold">Mis mascotas</h1>
+  <!-- min-w-0: #app es un flex en columna; sin él, main no encoge por debajo del correo entero. -->
+  <main class="mx-auto w-full min-w-0 max-w-4xl px-6 py-10">
+    <header class="flex flex-wrap items-center justify-between gap-3">
+      <h1 class="text-3xl font-semibold">Mis mascotas</h1>
+      <!-- QA N-07: un correo largo sin espacios no debe desbordar a 375 px (se corta con elipsis). -->
+      <div class="flex min-w-0 max-w-full items-center gap-3 text-sm">
+        <span v-if="userEmail" class="min-w-0 truncate text-gray-600" :title="userEmail">{{ userEmail }}</span>
+        <button type="button" class="shrink-0 rounded-lg border px-3 py-1.5 font-medium" @click="logout">
+          Cerrar sesión
+        </button>
+      </div>
+    </header>
 
     <form class="mt-8 flex flex-wrap gap-3" @submit.prevent="createPet">
       <input v-model="name" required placeholder="Nombre" class="rounded-lg border px-3 py-2" />

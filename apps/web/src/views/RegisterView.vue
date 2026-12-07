@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { api, setAccessToken } from '../services/api'
+import { api } from '../services/api'
 
 const router = useRouter()
 const email = ref('')
@@ -11,8 +11,7 @@ const error = ref('')
 async function submit() {
   error.value = ''
   try {
-    const result = await api.register(email.value, password.value)
-    setAccessToken(result.accessToken)
+    await api.register(email.value, password.value)
     await router.push('/pets')
   } catch (caught) {
     error.value = caught instanceof Error ? caught.message : 'Unable to create account'

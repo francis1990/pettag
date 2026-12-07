@@ -29,6 +29,7 @@ services:
       DATABASE_URL: ${DATABASE_URL:?Define DATABASE_URL en .env}
       JWT_SECRET: ${JWT_SECRET:?Define JWT_SECRET en .env (openssl rand -base64 48)}
       CORS_ORIGINS: http://localhost:5173
+      TRUST_PROXY: ${TRUST_PROXY:-0}
     ports:
       - "3000:3000"
     depends_on:

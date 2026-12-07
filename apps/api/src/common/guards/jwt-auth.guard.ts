@@ -6,6 +6,8 @@ import { AuthUser } from '../auth/auth-user';
 
 export interface AccessTokenPayload {
   sub: string;
+  /** Id de la fila de user_sessions con la que se emitió (Auth v2). */
+  sid: string;
   iat?: number;
   exp: number;
 }
@@ -37,15 +39,30 @@ export class JwtAuthGuard implements CanActivate {
 
     // `sub` debe ser un UUID en forma de cadena; un token firmado sin `sub` o con un
     // objeto no puede alcanzar a otro usuario.
-    if (typeof payload.sub !== 'string' || !isUUID(payload.sub) || typeof payload.exp !== 'number') {
+    // Igual con `sid`: los tokens anteriores a Auth v2 (sin sesión) ya no valen.
+    if (
+      typeof payload.sub !== 'string' ||
+      !isUUID(payload.sub) ||
+      typeof payload.sid !== 'string' ||
+      !isUUID(payload.sid) ||
+      typeof payload.exp !== 'number'
+    ) {
       throw new UnauthorizedException();
     }
 
-    // El usuario debe existir, estar activo y no estar borrado: la baja es inmediata.
-    const user = await this.prisma.user.findFirst({
-      where: { id: payload.sub, status: 'ACTIVE', deletedAt: null },
-      select: { id: true, email: true, status: true, createdAt: true },
+    // Una sola consulta (D7 a): la sesión `sid` es de `sub`, no está revocada ni caducada, y el
+    // usuario existe, está activo y no está borrado. Logout y baja son inmediatos.
+    const session = await this.prisma.userSession.findFirst({
+      where: {
+        id: payload.sid,
+        userId: payload.sub,
+        revokedAt: null,
+        expiresAt: { gt: new Date() },
+        user: { status: 'ACTIVE', deletedAt: null },
+      },
+      select: { user: { select: { id: true, email: true, status: true, createdAt: true } } },
     });
+    const user = session?.user;
     if (!user || user.status !== 'ACTIVE') {
       throw new UnauthorizedException();
     }
