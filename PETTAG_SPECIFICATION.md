@@ -1067,7 +1067,7 @@ Fecha: 2026-12-01 · Decidido por el dueño
 - Sin licencia (todos los derechos reservados).
 - Swagger desactivado en producción.
 - Web y API en el mismo dominio (cookie SameSite=Strict).
-- Contraseñas con Argon2id (@node-rs/argon2) y rehash progresivo desde bcrypt.
+- Contraseñas solo con Argon2id (@node-rs/argon2). (Actualizado el 2026-12-06 por decisión del dueño: bcrypt y el rehash progresivo desde bcrypt se retiran porque no había usuarios reales. Antes de desplegar sobre una base de datos con datos, la consulta de hashes de contraseña que no empiecen por `$argon2id$` debe devolver 0.)
 - Refresh token opaco en cookie HttpOnly, con sesiones revocables.
 - Límite de intentos con @nestjs/throttler.
 
